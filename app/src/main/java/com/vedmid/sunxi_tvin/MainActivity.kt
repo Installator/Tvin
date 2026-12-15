@@ -7,6 +7,8 @@ import android.view.SurfaceHolder
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.vedmid.sunxi_tvin.databinding.ActivityMainBinding
+import java.io.File
+import java.io.FileNotFoundException
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
@@ -19,7 +21,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         override fun run() {
             updateSignalStatus()
             if (isStreaming) {
-                handler.postDelayed(this, 1000)
+                handler.postDelayed(this, 5000)
             }
         }
     }
@@ -30,6 +32,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         setContentView(binding.root)
 
         binding.surfaceView.holder.addCallback(this)
+
+        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
+        checkDeviceAccess(devPath)
 
         binding.btnStartStop.setOnClickListener {
             if (isStreaming) {
@@ -48,9 +53,28 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 else -> 0
             }
             if (isStreaming) {
-                TvdPlayer.setChannel(currentChannel)
+                try {
+                    TvdPlayer.setChannel(currentChannel)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка смены канала:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
             }
             updateSignalStatus()
+        }
+    }
+
+    private fun checkDeviceAccess(devPath: String) {
+        try {
+            val file = File(devPath)
+            if (!file.exists()) {
+                throw FileNotFoundException("Устройство $devPath не найдено (на эмуляторе это ожидаемо)")
+            }
+            if (!file.canRead() || !file.canWrite()) {
+                throw SecurityException("Нет прав чтения/записи для устройства $devPath")
+            }
+            Toast.makeText(this, "Доступ к $devPath успешен", Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Проверка доступа к $devPath:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -63,37 +87,50 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
 
-        val success = TvdPlayer.start(surface, devPath, currentChannel)
-        if (success) {
-            isStreaming = true
-            binding.btnStartStop.text = "Стоп"
-            handler.post(statusRunnable)
+        try {
+            val success = TvdPlayer.start(surface, devPath, currentChannel)
+            if (success) {
+                isStreaming = true
+                binding.btnStartStop.text = "Стоп"
+                handler.post(statusRunnable)
 
-            if (TvdPlayer.isMockMode()) {
-                Toast.makeText(this, "Эмулятор: Запущен тестовый ТВ-сигнал (Mock Mode)", Toast.LENGTH_LONG).show()
+                if (TvdPlayer.isMockMode()) {
+                    Toast.makeText(this, "Эмулятор: Запущен тестовый ТВ-сигнал (Mock Mode)", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Запуск захвата $devPath (Канал $currentChannel)", Toast.LENGTH_SHORT).show()
+                }
             } else {
-                Toast.makeText(this, "Запуск захвата $devPath (Канал $currentChannel)", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Ошибка открытия $devPath (нативный метод вернул false)", Toast.LENGTH_LONG).show()
             }
-        } else {
-            Toast.makeText(this, "Ошибка открытия $devPath", Toast.LENGTH_LONG).show()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Ошибка запуска стрима:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun stopStream() {
         isStreaming = false
         handler.removeCallbacks(statusRunnable)
-        TvdPlayer.stop()
+        try {
+            TvdPlayer.stop()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Ошибка остановки:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+        }
         binding.btnStartStop.text = "Старт"
         binding.tvStatus.text = "Статус: Остановлен"
     }
 
     private fun updateSignalStatus() {
-        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
-        val info = TvdPlayer.getSignalStatus(devPath, currentChannel)
-        if (TvdPlayer.isMockMode()) {
-            binding.tvStatus.text = "Статус: Эмулятор (Тест PAL 720x576)"
-        } else {
-            binding.tvStatus.text = "Статус: ${info.formatName}"
+        try {
+            val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
+            val info = TvdPlayer.getSignalStatus(devPath, currentChannel)
+            if (TvdPlayer.isMockMode()) {
+                binding.tvStatus.text = "Статус: Эмулятор (Тест PAL 720x576)"
+            } else {
+                binding.tvStatus.text = "Статус: ${info.formatName}"
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            binding.tvStatus.text = "Статус: Ошибка опроса"
         }
     }
 
