@@ -54,7 +54,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
             if (isStreaming) {
                 try {
-                    TvdPlayer.setChannel(currentChannel)
+                    if (!TvdPlayer.setChannel(currentChannel)) {
+                        stopStream()
+                        Toast.makeText(this, "Не удалось переключиться на канал $currentChannel, захват остановлен", Toast.LENGTH_LONG).show()
+                    }
                 } catch (e: Throwable) {
                     Toast.makeText(this, "Ошибка смены канала:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
                 }

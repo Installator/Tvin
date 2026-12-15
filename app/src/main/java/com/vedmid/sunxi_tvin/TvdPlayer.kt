@@ -11,7 +11,7 @@ object TvdPlayer {
     external fun nativeStart(surface: Surface, devPath: String, channel: Int): Boolean
     external fun nativeStop()
     external fun nativeGetSignalStatus(devPath: String, channel: Int): Int
-    external fun nativeSetChannel(channel: Int)
+    external fun nativeSetChannel(channel: Int): Boolean
     external fun nativeIsMockMode(): Boolean
 
     fun start(surface: Surface, devPath: String = "/dev/video1", channel: Int = 0): Boolean {
@@ -22,8 +22,9 @@ object TvdPlayer {
         nativeStop()
     }
 
-    fun setChannel(channel: Int) {
-        nativeSetChannel(channel)
+    /** Во время стрима перезапускает захват на новом входе. false = захват остановлен из-за ошибки. */
+    fun setChannel(channel: Int): Boolean {
+        return nativeSetChannel(channel)
     }
 
     fun isMockMode(): Boolean {

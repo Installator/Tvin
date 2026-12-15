@@ -39,11 +39,12 @@ Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeGetSignalStatus(JNIEnv *env, jobject
     return status;
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetChannel(JNIEnv *env, jobject thiz, jint channel) {
     if (gPlayer) {
-        gPlayer->setChannel(channel);
+        return gPlayer->setChannel(channel) ? JNI_TRUE : JNI_FALSE;
     }
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
