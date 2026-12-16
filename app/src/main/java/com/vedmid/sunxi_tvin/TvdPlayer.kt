@@ -41,6 +41,8 @@ object TvdPlayer {
     external fun nativeSetPixelFormat(pixelFormat: Int): Boolean
     external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
     external fun nativeIsMockMode(): Boolean
+    external fun nativeStartRecordingAvi(filepath: String): Boolean
+    external fun nativeStopRecordingAvi()
 
     fun start(
         surface: Surface,
@@ -56,6 +58,16 @@ object TvdPlayer {
     fun stop() {
         if (loadError != null) return
         nativeStop()
+    }
+
+    fun startRecordingAvi(filepath: String): Boolean {
+        ensureLoaded()
+        return nativeStartRecordingAvi(filepath)
+    }
+
+    fun stopRecordingAvi() {
+        if (loadError != null) return
+        nativeStopRecordingAvi()
     }
 
     fun setChannel(channel: Int): Boolean {

@@ -28,6 +28,9 @@
 #define STATUS_PAL    (1 << 4)
 #define MAX_CHANNELS  4
 
+typedef EGLBoolean (EGLAPIENTRYP PFNEGLPRESENTATIONTIMEANDROIDPROC) (EGLDisplay dpy, EGLSurface surface, EGLnsecsANDROID time);
+static PFNEGLPRESENTATIONTIMEANDROIDPROC gEglPresentationTimeANDROID = nullptr;
+
 static int xioctl(int fd, unsigned long request, void *arg) {
     int r;
     do {
@@ -401,6 +404,8 @@ bool TvdPlayer::initEgl(ANativeWindow* window) {
         LOGE("eglChooseConfig failed: 0x%x", eglGetError());
         return false;
     }
+    mEglConfig = config;
+    gEglPresentationTimeANDROID = (PFNEGLPRESENTATIONTIMEANDROIDPROC) eglGetProcAddress("eglPresentationTimeANDROID");
 
     mEglSurface = eglCreateWindowSurface(mEglDisplay, config, window, nullptr);
     if (mEglSurface == EGL_NO_SURFACE) {
@@ -453,6 +458,7 @@ void TvdPlayer::closeEgl() {
 }
 
 void TvdPlayer::renderFrame(const uint8_t* data, int width, int height) {
+    processAviRecording(data, width, height);
     if (mPixelFormat == V4L2_PIX_FMT_NV16) {
         renderFrameNV16(data, width, height);
     } else {
@@ -754,6 +760,7 @@ bool TvdPlayer::start(ANativeWindow* window, const char* devPath, int channel, u
 }
 
 void TvdPlayer::stop() {
+    stopRecordingAvi();
     stopWorker();
     closeV4l2();
     if (mWindow) {
@@ -829,4 +836,247 @@ bool TvdPlayer::setUvSwap(bool swap) {
         LOGI("On-the-fly VIDIOC_S_PARM(TVD_UV_SWAP=%d) applied", mUvSwap ? 1 : 0);
     }
     return true;
+}
+
+struct AviWriter {
+    FILE* file = nullptr;
+    int width = 0;
+    int height = 0;
+    int fps = 25;
+    uint32_t frameCount = 0;
+    long moviListSizeOffset = 0;
+    long riffSizeOffset = 0;
+    std::vector<uint32_t> indexOffsets;
+    std::vector<uint32_t> indexSizes;
+
+    bool open(const char* filepath, int w, int h, int f) {
+        file = fopen(filepath, "wb");
+        if (!file) return false;
+        width = w;
+        height = h;
+        fps = f;
+        frameCount = 0;
+        indexOffsets.clear();
+        indexSizes.clear();
+
+        fwrite("RIFF", 1, 4, file);
+        riffSizeOffset = ftell(file);
+        uint32_t placeholder32 = 0;
+        fwrite(&placeholder32, 1, 4, file);
+        fwrite("AVI ", 1, 4, file);
+
+        fwrite("LIST", 1, 4, file);
+        uint32_t hdrlSize = 192;
+        fwrite(&hdrlSize, 1, 4, file);
+        fwrite("hdrl", 1, 4, file);
+
+        fwrite("avih", 1, 4, file);
+        uint32_t avihSize = 56;
+        fwrite(&avihSize, 1, 4, file);
+        uint32_t microSecPerFrame = 1000000 / fps;
+        fwrite(&microSecPerFrame, 1, 4, file);
+        uint32_t maxBytesPerSec = width * height * 3 * fps;
+        fwrite(&maxBytesPerSec, 1, 4, file);
+        uint32_t padding = 0;
+        fwrite(&padding, 1, 4, file);
+        uint32_t flags = 0x10;
+        fwrite(&flags, 1, 4, file);
+        uint32_t totalFrames = 0;
+        fwrite(&totalFrames, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        uint32_t streams = 1;
+        fwrite(&streams, 1, 4, file);
+        uint32_t suggestedBufferSize = width * height * 3;
+        fwrite(&suggestedBufferSize, 1, 4, file);
+        fwrite(&width, 1, 4, file);
+        fwrite(&height, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+
+        fwrite("LIST", 1, 4, file);
+        uint32_t strlSize = 116;
+        fwrite(&strlSize, 1, 4, file);
+        fwrite("strl", 1, 4, file);
+
+        fwrite("strh", 1, 4, file);
+        uint32_t strhSize = 56;
+        fwrite(&strhSize, 1, 4, file);
+        fwrite("vids", 1, 4, file);
+        fwrite("DIB ", 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        uint32_t scale = 1;
+        fwrite(&scale, 1, 4, file);
+        uint32_t rate = fps;
+        fwrite(&rate, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&totalFrames, 1, 4, file);
+        fwrite(&suggestedBufferSize, 1, 4, file);
+        int32_t quality = -1;
+        fwrite(&quality, 1, 4, file);
+        uint32_t sampleSize = 0;
+        fwrite(&sampleSize, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+
+        fwrite("strf", 1, 4, file);
+        uint32_t strfSize = 40;
+        fwrite(&strfSize, 1, 4, file);
+        fwrite(&strfSize, 1, 4, file);
+        fwrite(&width, 1, 4, file);
+        fwrite(&height, 1, 4, file);
+        uint16_t planes = 1;
+        fwrite(&planes, 1, 2, file);
+        uint16_t bitCount = 24;
+        fwrite(&bitCount, 2, 1, file);
+        uint32_t compression = 0;
+        fwrite(&compression, 1, 4, file);
+        uint32_t imageSize = width * height * 3;
+        fwrite(&imageSize, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+        fwrite(&padding, 1, 4, file);
+
+        fwrite("LIST", 1, 4, file);
+        moviListSizeOffset = ftell(file);
+        fwrite(&placeholder32, 1, 4, file);
+        fwrite("movi", 1, 4, file);
+
+        return true;
+    }
+
+    bool writeFrame(const uint8_t* rgbData) {
+        if (!file) return false;
+
+        long moviDataStart = ftell(file) - 4;
+        uint32_t chunkSize = width * height * 3;
+
+        indexOffsets.push_back((uint32_t)(moviDataStart));
+        indexSizes.push_back(chunkSize);
+
+        fwrite("00db", 1, 4, file);
+        fwrite(&chunkSize, 1, 4, file);
+
+        for (int y = height - 1; y >= 0; --y) {
+            fwrite(rgbData + y * width * 3, 1, width * 3, file);
+        }
+
+        if (chunkSize % 2 != 0) {
+            uint8_t zero = 0;
+            fwrite(&zero, 1, 1, file);
+        }
+
+        frameCount++;
+        return true;
+    }
+
+    void close() {
+        if (!file) return;
+
+        long endPos = ftell(file);
+        long moviSize = endPos - moviListSizeOffset - 4;
+
+        long idx1Pos = ftell(file);
+        fwrite("idx1", 1, 4, file);
+        uint32_t idx1Size = frameCount * 16;
+        fwrite(&idx1Size, 1, 4, file);
+
+        for (uint32_t i = 0; i < frameCount; ++i) {
+            fwrite("00db", 1, 4, file);
+            uint32_t flags = 0x10;
+            fwrite(&flags, 1, 4, file);
+            uint32_t offset = indexOffsets[i];
+            fwrite(&offset, 1, 4, file);
+            uint32_t size = indexSizes[i];
+            fwrite(&size, 1, 4, file);
+        }
+
+        long finalFileEnd = ftell(file);
+
+        fseek(file, riffSizeOffset, SEEK_SET);
+        uint32_t riffSize = (uint32_t)(finalFileEnd - riffSizeOffset - 4);
+        fwrite(&riffSize, 1, 4, file);
+
+        fseek(file, moviListSizeOffset, SEEK_SET);
+        uint32_t mSize = (uint32_t)moviSize;
+        fwrite(&mSize, 1, 4, file);
+
+        fclose(file);
+        file = nullptr;
+    }
+};
+
+static void convertYuvToRgb24(const uint8_t* yuv, int width, int height, uint32_t pixelFormat, bool uvSwap, std::vector<uint8_t>& rgbOut) {
+    rgbOut.resize(width * height * 3);
+    const uint8_t* yPlane = yuv;
+    const uint8_t* uvPlane = yuv + width * height;
+
+    const bool isNv16 = (pixelFormat == V4L2_PIX_FMT_NV16);
+
+    for (int j = 0; j < height; ++j) {
+        for (int i = 0; i < width; ++i) {
+            int yIdx = j * width + i;
+            int uvIdx = isNv16 ? (j * (width / 2) + (i / 2)) * 2 : ((j / 2) * (width / 2) + (i / 2)) * 2;
+
+            int y = yPlane[yIdx];
+            int u = uvPlane[uvIdx + (uvSwap ? 0 : 1)] - 128;
+            int v = uvPlane[uvIdx + (uvSwap ? 1 : 0)] - 128;
+
+            int r = y + (int)(1.402f * v);
+            int g = y - (int)(0.34414f * u + 0.71414f * v);
+            int b = y + (int)(1.772f * u);
+
+            r = r < 0 ? 0 : (r > 255 ? 255 : r);
+            g = g < 0 ? 0 : (g > 255 ? 255 : g);
+            b = b < 0 ? 0 : (b > 255 ? 255 : b);
+
+            int rgbIdx = (j * width + i) * 3;
+            rgbOut[rgbIdx + 0] = (uint8_t)r;
+            rgbOut[rgbIdx + 1] = (uint8_t)g;
+            rgbOut[rgbIdx + 2] = (uint8_t)b;
+        }
+    }
+}
+
+bool TvdPlayer::startRecordingAvi(const char* filepath) {
+    if (!filepath) return false;
+    std::lock_guard<std::mutex> lock(mAviMutex);
+    stopRecordingAvi();
+
+    AviWriter* writer = new AviWriter();
+    int fps = (mHeight == 576) ? 25 : 30;
+    if (!writer->open(filepath, mWidth, mHeight, fps)) {
+        delete writer;
+        return false;
+    }
+    mAviWriter = writer;
+    mAviRecording.store(true);
+    LOGI("startRecordingAvi opened %s (%dx%d @ %dfps)", filepath, mWidth, mHeight, fps);
+    return true;
+}
+
+void TvdPlayer::stopRecordingAvi() {
+    std::lock_guard<std::mutex> lock(mAviMutex);
+    mAviRecording.store(false);
+    if (mAviWriter) {
+        AviWriter* writer = (AviWriter*)mAviWriter;
+        writer->close();
+        delete writer;
+        mAviWriter = nullptr;
+        LOGI("stopRecordingAvi closed AVI file");
+    }
+}
+
+void TvdPlayer::processAviRecording(const uint8_t* data, int width, int height) {
+    if (!mAviRecording.load()) return;
+    std::lock_guard<std::mutex> lock(mAviMutex);
+    if (!mAviWriter) return;
+
+    convertYuvToRgb24(data, width, height, mPixelFormat, mUvSwap, mRgbBuffer);
+    AviWriter* writer = (AviWriter*)mAviWriter;
+    writer->writeFrame(mRgbBuffer.data());
 }

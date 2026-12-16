@@ -1,25 +1,39 @@
 package com.vedmid.sunxi_tvin
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.SurfaceHolder
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.vedmid.sunxi_tvin.databinding.ActivityMainBinding
 import java.io.File
 import java.io.FileNotFoundException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private lateinit var binding: ActivityMainBinding
     private var isStreaming = false
+    private var isRecording = false
     private var currentChannel = 0
     private var currentFormat = TvdPlayer.FMT_NV12
     private var isUvSwap = true
     private var isPanelExpanded = true
     private var hasAutoCollapsedSignal = false
+
+    companion object {
+        private const val REQUEST_STORAGE_PERMISSION = 1001
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val statusRunnable = object : Runnable {
@@ -51,6 +65,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 stopStream()
             } else {
                 startStream()
+            }
+        }
+
+        binding.btnRecord.setOnClickListener {
+            if (isRecording) {
+                stopRecording()
+            } else {
+                checkAndStartRecording()
             }
         }
 
@@ -155,6 +177,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun stopStream() {
+        if (isRecording) {
+            stopRecording()
+        }
         isStreaming = false
         hasAutoCollapsedSignal = false
         handler.removeCallbacks(statusRunnable)
@@ -167,6 +192,80 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         binding.tvStatus.text = "Статус: Остановлен"
         updateStatusCircle(hasSignal = false)
         expandPanel()
+    }
+
+    private fun checkAndStartRecording() {
+        if (!isStreaming) {
+            Toast.makeText(this, "Сначала нажмите Старт (видеопоток не запущен)", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val writePerm = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            if (writePerm != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE),
+                    REQUEST_STORAGE_PERMISSION
+                )
+                return
+            }
+        }
+
+        startRecordingInternal()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_STORAGE_PERMISSION) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startRecordingInternal()
+            } else {
+                Toast.makeText(this, "Нет прав на запись в /mnt/sdcard/DCIM", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startRecordingInternal() {
+        try {
+            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val fileName = "CVBS_$timeStamp.avi"
+
+            var dcimDir = File("/mnt/sdcard/DCIM")
+            try {
+                if (!dcimDir.exists()) {
+                    dcimDir.mkdirs()
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
+            }
+            if (!dcimDir.exists() || !dcimDir.canWrite()) {
+                dcimDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
+            }
+            val outputFile = File(dcimDir, fileName)
+
+            if (TvdPlayer.startRecordingAvi(outputFile.absolutePath)) {
+                isRecording = true
+                binding.btnRecord.text = "Стоп запись"
+                Toast.makeText(this, "Запись AVI начата: ${outputFile.absolutePath}", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "Не удалось запустить запись AVI", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Ошибка запуска записи:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopRecording() {
+        if (!isRecording) return
+        try {
+            TvdPlayer.stopRecordingAvi()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+        isRecording = false
+        binding.btnRecord.text = "Запись"
+        Toast.makeText(this, "Запись AVI сохранена в /mnt/sdcard/DCIM", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateSignalStatus() {

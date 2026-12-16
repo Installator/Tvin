@@ -2,11 +2,13 @@
 
 #include <android/native_window.h>
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <linux/videodev2.h>
 #include <atomic>
 #include <cstdint>
 #include <future>
+#include <mutex>
 #include <thread>
 #include <string>
 #include <vector>
@@ -36,6 +38,10 @@ public:
     bool setPixelFormat(uint32_t format);
     bool setUvSwap(bool swap);
     bool isMockMode() const { return mMockMode; }
+
+    bool startRecordingAvi(const char* filepath);
+    void stopRecordingAvi();
+    bool isRecordingAvi() const { return mAviRecording.load(); }
 
 private:
     void captureLoop(std::promise<bool> eglReady);
@@ -74,6 +80,15 @@ private:
     EGLDisplay mEglDisplay = EGL_NO_DISPLAY;
     EGLSurface mEglSurface = EGL_NO_SURFACE;
     EGLContext mEglContext = EGL_NO_CONTEXT;
+    EGLConfig  mEglConfig = nullptr;
+
+    // AVI MJPEG / RGB Recording
+    std::atomic<bool> mAviRecording{false};
+    std::string mAviPendingPath;
+    std::mutex mAviMutex;
+    void* mAviWriter = nullptr;
+    std::vector<uint8_t> mRgbBuffer;
+    void processAviRecording(const uint8_t* data, int width, int height);
 
     GLuint mProgramNV12 = 0;
     GLuint mProgramNV16 = 0;

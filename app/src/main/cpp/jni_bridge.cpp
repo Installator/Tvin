@@ -70,3 +70,19 @@ Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeIsMockMode(JNIEnv *env, jobject thiz
     }
     return JNI_FALSE;
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeStartRecordingAvi(JNIEnv *env, jobject thiz, jstring filepath) {
+    if (!gPlayer || !filepath) return JNI_FALSE;
+    const char* pathStr = env->GetStringUTFChars(filepath, nullptr);
+    bool res = gPlayer->startRecordingAvi(pathStr);
+    env->ReleaseStringUTFChars(filepath, pathStr);
+    return res ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeStopRecordingAvi(JNIEnv *env, jobject thiz) {
+    if (gPlayer) {
+        gPlayer->stopRecordingAvi();
+    }
+}
