@@ -3,12 +3,17 @@
 #include <android/native_window.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
+#include <linux/videodev2.h>
 #include <atomic>
 #include <cstdint>
 #include <future>
 #include <thread>
 #include <string>
 #include <vector>
+
+#ifndef V4L2_PIX_FMT_NV16
+#define V4L2_PIX_FMT_NV16 v4l2_fourcc('N', 'V', '1', '6')
+#endif
 
 struct V4l2Buffer {
     void* start = nullptr;
@@ -24,10 +29,12 @@ public:
 
     // Возвращает байт статуса TVD (bit0 = захват сигнала, bit4 = PAL) или -1 при ошибке.
     int getSignalStatus(const char* devPath, int channel);
-    bool start(ANativeWindow* window, const char* devPath, int channel);
+    bool start(ANativeWindow* window, const char* devPath, int channel, uint32_t pixelFormat = V4L2_PIX_FMT_NV12, bool uvSwap = true);
     void stop();
     bool isRunning() const { return mRunning.load(); }
     bool setChannel(int channel);
+    bool setPixelFormat(uint32_t format);
+    bool setUvSwap(bool swap);
     bool isMockMode() const { return mMockMode; }
 
 private:
@@ -42,7 +49,9 @@ private:
     bool initEgl(ANativeWindow* window);
     void closeEgl();
     bool initGl();
+    void renderFrame(const uint8_t* data, int width, int height);
     void renderFrameNV12(const uint8_t* data, int width, int height);
+    void renderFrameNV16(const uint8_t* data, int width, int height);
     void generateTestPattern(uint8_t* buffer, int width, int height, int frameIndex);
 
     ANativeWindow* mWindow = nullptr;   // владеем ссылкой (ANativeWindow_fromSurface)
@@ -50,6 +59,8 @@ private:
     int mWidth = 720;
     int mHeight = 576;
     int mCurrentChannel = 0;
+    uint32_t mPixelFormat = V4L2_PIX_FMT_NV12;
+    bool mUvSwap = true;
     std::string mDevPath = "/dev/video1";
     bool mMockMode = false;
 
@@ -64,13 +75,21 @@ private:
     EGLSurface mEglSurface = EGL_NO_SURFACE;
     EGLContext mEglContext = EGL_NO_CONTEXT;
 
-    GLuint mProgram = 0;
+    GLuint mProgramNV12 = 0;
+    GLuint mProgramNV16 = 0;
     GLuint mTextureY = 0;
     GLuint mTextureUV = 0;
     int mTexWidth = 0;
     int mTexHeight = 0;
-    GLint mLocPos = -1;
-    GLint mLocTexCoord = -1;
-    GLint mLocSamplerY = -1;
-    GLint mLocSamplerUV = -1;
+    uint32_t mTexFormat = 0;
+
+    GLint mLocPosNV12 = -1;
+    GLint mLocTexCoordNV12 = -1;
+    GLint mLocSamplerYNV12 = -1;
+    GLint mLocSamplerUVNV12 = -1;
+
+    GLint mLocPosNV16 = -1;
+    GLint mLocTexCoordNV16 = -1;
+    GLint mLocSamplerYNV16 = -1;
+    GLint mLocSamplerUVNV16 = -1;
 };

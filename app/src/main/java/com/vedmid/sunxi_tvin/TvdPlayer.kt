@@ -5,10 +5,11 @@ import android.view.Surface
 
 object TvdPlayer {
 
+    const val FMT_NV12 = 0x3231564E
+    const val FMT_NV16 = 0x3631564E
+
     /**
      * Ошибка загрузки libsunxi_tvin.so (null = загружена).
-     * Ловим её здесь, иначе Dalvik при первом сбое бросает ExceptionInInitializerError,
-     * а на всех следующих обращениях — безликий NoClassDefFoundError без причины.
      */
     val loadError: Throwable?
 
@@ -26,15 +27,30 @@ object TvdPlayer {
         loadError?.let { throw IllegalStateException("libsunxi_tvin.so не загружена: $it", it) }
     }
 
-    external fun nativeStart(surface: Surface, devPath: String, channel: Int): Boolean
+    external fun nativeStart(
+        surface: Surface,
+        devPath: String,
+        channel: Int,
+        pixelFormat: Int,
+        uvSwap: Boolean
+    ): Boolean
+
     external fun nativeStop()
     external fun nativeGetSignalStatus(devPath: String, channel: Int): Int
     external fun nativeSetChannel(channel: Int): Boolean
+    external fun nativeSetPixelFormat(pixelFormat: Int): Boolean
+    external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
     external fun nativeIsMockMode(): Boolean
 
-    fun start(surface: Surface, devPath: String = "/dev/video1", channel: Int = 0): Boolean {
+    fun start(
+        surface: Surface,
+        devPath: String = "/dev/video1",
+        channel: Int = 0,
+        pixelFormat: Int = FMT_NV12,
+        uvSwap: Boolean = true
+    ): Boolean {
         ensureLoaded()
-        return nativeStart(surface, devPath, channel)
+        return nativeStart(surface, devPath, channel, pixelFormat, uvSwap)
     }
 
     fun stop() {
@@ -42,10 +58,19 @@ object TvdPlayer {
         nativeStop()
     }
 
-    /** Во время стрима перезапускает захват на новом входе. false = захват остановлен из-за ошибки. */
     fun setChannel(channel: Int): Boolean {
         ensureLoaded()
         return nativeSetChannel(channel)
+    }
+
+    fun setPixelFormat(pixelFormat: Int): Boolean {
+        ensureLoaded()
+        return nativeSetPixelFormat(pixelFormat)
+    }
+
+    fun setUvSwap(uvSwap: Boolean): Boolean {
+        ensureLoaded()
+        return nativeSetUvSwap(uvSwap)
     }
 
     fun isMockMode(): Boolean {

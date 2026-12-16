@@ -19,6 +19,8 @@
 #define V4L2_BUF_TYPE_PRIVATE 0x80
 #endif
 
+#define TVD_UV_SWAP 0
+
 // Драйвер кладёт статус канала i в raw_data[16 + i]:
 // bit0 = сигнал захвачен, bit4 = PAL (см. TVD_get_status в bsp_tvd.c)
 #define PRIV_STATUS(ch) (16 + (ch))
@@ -44,13 +46,29 @@ void main() {
 }
 )";
 
-static const char* FRAGMENT_SHADER = R"(
+static const char* FRAGMENT_SHADER_NV12 = R"(
 precision mediump float;
 varying vec2 vTexCoord;
 uniform sampler2D uTextureY;
 uniform sampler2D uTextureUV;
 void main() {
     float y = texture2D(uTextureY, vTexCoord).r;
+    vec2 uv = texture2D(uTextureUV, vTexCoord).ra - vec2(0.5, 0.5);
+    float r = y + 1.402 * uv.y;
+    float g = y - 0.34414 * uv.x - 0.71414 * uv.y;
+    float b = y + 1.772 * uv.x;
+    gl_FragColor = vec4(r, g, b, 1.0);
+}
+)";
+
+static const char* FRAGMENT_SHADER_NV16 = R"(
+precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTextureY;
+uniform sampler2D uTextureUV;
+void main() {
+    float y = texture2D(uTextureY, vTexCoord).r;
+    // NV16: YUV 4:2:2 semi-planar (chroma full-height, 2 bytes per texel width)
     vec2 uv = texture2D(uTextureUV, vTexCoord).ra - vec2(0.5, 0.5);
     float r = y + 1.402 * uv.y;
     float g = y - 0.34414 * uv.x - 0.71414 * uv.y;
@@ -98,8 +116,6 @@ int TvdPlayer::getSignalStatus(const char* devPath, int channel) {
     if (mMockMode) {
         return STATUS_LOCKED | STATUS_PAL;
     }
-    // Драйвер однопользовательский (второй open() = EBUSY),
-    // поэтому во время захвата читаем статус через уже открытый fd.
     if (mFd >= 0) {
         return readStatus(mFd, channel);
     }
@@ -121,14 +137,12 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
     if (mFd < 0) {
         int err = errno;
         if (err == ENOENT) {
-            // Устройства нет вообще — это эмулятор, показываем тестовую картинку.
             LOGI("Device %s not found. Enabling Emulator Mock Mode (Test Pattern)", devPath);
             mMockMode = true;
             mWidth = 720;
             mHeight = 576;
             return true;
         }
-        // EBUSY, EACCES и т.п. — настоящая ошибка, а не повод для заглушки.
         LOGE("open %s failed: %s", devPath, strerror(err));
         return false;
     }
@@ -140,7 +154,6 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
         return false;
     }
 
-    // Даём декодеру немного времени захватить сигнал после смены входа (до ~300 мс).
     int status = -1;
     for (int i = 0; i < 6; ++i) {
         status = readStatus(mFd, channel);
@@ -158,28 +171,44 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
         LOGI("PAL or no signal, using 720x576 (status=0x%02x)", status);
     }
 
+    // Применяем настройки UV Swap на уровне драйвера (private S_PARM)
+    struct v4l2_streamparm p;
+    memset(&p, 0, sizeof(p));
+    p.type = V4L2_BUF_TYPE_PRIVATE;
+    p.parm.raw_data[0] = TVD_UV_SWAP;
+    p.parm.raw_data[1] = mUvSwap ? 1 : 0;
+    if (xioctl(mFd, VIDIOC_S_PARM, &p) < 0) {
+        LOGI("VIDIOC_S_PARM(TVD_UV_SWAP=%d) failed: %s", mUvSwap ? 1 : 0, strerror(errno));
+    } else {
+        LOGI("VIDIOC_S_PARM(TVD_UV_SWAP=%d) applied successfully", mUvSwap ? 1 : 0);
+    }
+
     struct v4l2_format fmt;
     memset(&fmt, 0, sizeof(fmt));
     fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     fmt.fmt.pix.width = mWidth;
     fmt.fmt.pix.height = mHeight;
-    fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_NV12;
+    fmt.fmt.pix.pixelformat = mPixelFormat;
     fmt.fmt.pix.field = V4L2_FIELD_NONE;
 
     if (xioctl(mFd, VIDIOC_S_FMT, &fmt) < 0) {
-        LOGE("VIDIOC_S_FMT failed: %s", strerror(errno));
+        LOGE("VIDIOC_S_FMT failed (format 0x%08x): %s", mPixelFormat, strerror(errno));
         closeV4l2();
         return false;
     }
 
     mWidth = fmt.fmt.pix.width;
     mHeight = fmt.fmt.pix.height;
-    const size_t frameSize = (size_t)mWidth * mHeight * 3 / 2;
-    LOGI("V4L2 format set to %dx%d (NV12), frame %zu bytes", mWidth, mHeight, frameSize);
+    mPixelFormat = fmt.fmt.pix.pixelformat;
 
+    const bool isNv16 = (mPixelFormat == V4L2_PIX_FMT_NV16);
+    const size_t frameSize = isNv16 ? ((size_t)mWidth * mHeight * 2) : ((size_t)mWidth * mHeight * 3 / 2);
+    LOGI("V4L2 format set to %dx%d (%s), frame %zu bytes", mWidth, mHeight, isNv16 ? "NV16" : "NV12", frameSize);
+
+    // Увеличиваем число буферов до 8, чтобы предотвратить пустую очередь и перезапуск захвата
     struct v4l2_requestbuffers req;
     memset(&req, 0, sizeof(req));
-    req.count = 4;
+    req.count = 8;
     req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     req.memory = V4L2_MEMORY_MMAP;
 
@@ -188,6 +217,8 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
         closeV4l2();
         return false;
     }
+
+    LOGI("VIDIOC_REQBUFS requested 8, driver allocated %u buffers", req.count);
 
     mBuffers.resize(req.count);
     for (size_t i = 0; i < req.count; ++i) {
@@ -209,13 +240,13 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
             return false;
         }
 
-        void* p = mmap(NULL, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED, mFd, buf.m.offset);
-        if (p == MAP_FAILED) {
+        void* p_mem = mmap(NULL, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED, mFd, buf.m.offset);
+        if (p_mem == MAP_FAILED) {
             LOGE("mmap failed for buffer %zu: %s", i, strerror(errno));
             closeV4l2();
             return false;
         }
-        mBuffers[i].start = p;
+        mBuffers[i].start = p_mem;
         mBuffers[i].length = buf.length;
 
         if (xioctl(mFd, VIDIOC_QBUF, &buf) < 0) {
@@ -234,7 +265,8 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
         return false;
     }
 
-    LOGI("V4L2 initialized and streaming started (channel %d)", channel);
+    LOGI("V4L2 initialized and streaming started (channel %d, %s, buffers %zu)",
+         channel, isNv16 ? "NV16" : "NV12", mBuffers.size());
     return true;
 }
 
@@ -283,29 +315,47 @@ static GLuint loadShader(GLenum type, const char* shaderSrc) {
 
 bool TvdPlayer::initGl() {
     GLuint vertShader = loadShader(GL_VERTEX_SHADER, VERTEX_SHADER);
-    GLuint fragShader = loadShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER);
-    if (!vertShader || !fragShader) return false;
+    GLuint fragShaderNV12 = loadShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER_NV12);
+    GLuint fragShaderNV16 = loadShader(GL_FRAGMENT_SHADER, FRAGMENT_SHADER_NV16);
+    if (!vertShader || !fragShaderNV12 || !fragShaderNV16) return false;
 
-    mProgram = glCreateProgram();
-    glAttachShader(mProgram, vertShader);
-    glAttachShader(mProgram, fragShader);
-    glLinkProgram(mProgram);
+    // NV12 Program
+    mProgramNV12 = glCreateProgram();
+    glAttachShader(mProgramNV12, vertShader);
+    glAttachShader(mProgramNV12, fragShaderNV12);
+    glLinkProgram(mProgramNV12);
+    glDeleteShader(fragShaderNV12);
+
+    // NV16 Program
+    mProgramNV16 = glCreateProgram();
+    glAttachShader(mProgramNV16, vertShader);
+    glAttachShader(mProgramNV16, fragShaderNV16);
+    glLinkProgram(mProgramNV16);
+    glDeleteShader(fragShaderNV16);
+
     glDeleteShader(vertShader);
-    glDeleteShader(fragShader);
 
     GLint linked = 0;
-    glGetProgramiv(mProgram, GL_LINK_STATUS, &linked);
+    glGetProgramiv(mProgramNV12, GL_LINK_STATUS, &linked);
     if (!linked) {
-        LOGE("Error linking program");
-        glDeleteProgram(mProgram);
-        mProgram = 0;
+        LOGE("Error linking NV12 program");
+        return false;
+    }
+    glGetProgramiv(mProgramNV16, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        LOGE("Error linking NV16 program");
         return false;
     }
 
-    mLocPos = glGetAttribLocation(mProgram, "aPosition");
-    mLocTexCoord = glGetAttribLocation(mProgram, "aTexCoord");
-    mLocSamplerY = glGetUniformLocation(mProgram, "uTextureY");
-    mLocSamplerUV = glGetUniformLocation(mProgram, "uTextureUV");
+    mLocPosNV12 = glGetAttribLocation(mProgramNV12, "aPosition");
+    mLocTexCoordNV12 = glGetAttribLocation(mProgramNV12, "aTexCoord");
+    mLocSamplerYNV12 = glGetUniformLocation(mProgramNV12, "uTextureY");
+    mLocSamplerUVNV12 = glGetUniformLocation(mProgramNV12, "uTextureUV");
+
+    mLocPosNV16 = glGetAttribLocation(mProgramNV16, "aPosition");
+    mLocTexCoordNV16 = glGetAttribLocation(mProgramNV16, "aTexCoord");
+    mLocSamplerYNV16 = glGetUniformLocation(mProgramNV16, "uTextureY");
+    mLocSamplerUVNV16 = glGetUniformLocation(mProgramNV16, "uTextureUV");
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -320,6 +370,7 @@ bool TvdPlayer::initGl() {
     }
     mTexWidth = 0;
     mTexHeight = 0;
+    mTexFormat = 0;
     return true;
 }
 
@@ -368,7 +419,6 @@ bool TvdPlayer::initEgl(ANativeWindow* window) {
         return false;
     }
 
-    // Контекст делается текущим в рабочем потоке — там же, где рисуем.
     if (!eglMakeCurrent(mEglDisplay, mEglSurface, mEglSurface, mEglContext)) {
         LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
         return false;
@@ -382,7 +432,8 @@ void TvdPlayer::closeEgl() {
         if (mEglContext != EGL_NO_CONTEXT) {
             if (mTextureY) glDeleteTextures(1, &mTextureY);
             if (mTextureUV) glDeleteTextures(1, &mTextureUV);
-            if (mProgram) glDeleteProgram(mProgram);
+            if (mProgramNV12) glDeleteProgram(mProgramNV12);
+            if (mProgramNV16) glDeleteProgram(mProgramNV16);
         }
         eglMakeCurrent(mEglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (mEglContext != EGL_NO_CONTEXT) {
@@ -396,13 +447,21 @@ void TvdPlayer::closeEgl() {
     mEglContext = EGL_NO_CONTEXT;
     mEglSurface = EGL_NO_SURFACE;
     mEglDisplay = EGL_NO_DISPLAY;
-    mTextureY = mTextureUV = mProgram = 0;
+    mTextureY = mTextureUV = mProgramNV12 = mProgramNV16 = 0;
     mTexWidth = mTexHeight = 0;
-    // Окно (mWindow) здесь НЕ освобождается: им владеет start()/stop().
+    mTexFormat = 0;
+}
+
+void TvdPlayer::renderFrame(const uint8_t* data, int width, int height) {
+    if (mPixelFormat == V4L2_PIX_FMT_NV16) {
+        renderFrameNV16(data, width, height);
+    } else {
+        renderFrameNV12(data, width, height);
+    }
 }
 
 void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
-    if (!mProgram) return;
+    if (!mProgramNV12) return;
 
     EGLint sw = 0, sh = 0;
     eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
@@ -412,7 +471,6 @@ void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    // CVBS — это картинка 4:3 (пиксели не квадратные), вписываем с чёрными полями.
     int vw = sw, vh = sh;
     if (sw * 3 > sh * 4) {
         vw = sh * 4 / 3;
@@ -421,13 +479,12 @@ void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
     }
     glViewport((sw - vw) / 2, (sh - vh) / 2, vw, vh);
 
-    glUseProgram(mProgram);
+    glUseProgram(mProgramNV12);
 
     const uint8_t* yPlane = data;
     const uint8_t* uvPlane = data + (width * height);
 
-    // Память под текстуры выделяем только при смене размера, дальше — glTexSubImage2D.
-    const bool realloc = (width != mTexWidth || height != mTexHeight);
+    const bool realloc = (width != mTexWidth || height != mTexHeight || mTexFormat != V4L2_PIX_FMT_NV12);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, mTextureY);
@@ -435,26 +492,88 @@ void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
         glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, width, height, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, nullptr);
     }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_LUMINANCE, GL_UNSIGNED_BYTE, yPlane);
-    glUniform1i(mLocSamplerY, 0);
+    glUniform1i(mLocSamplerYNV12, 0);
 
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, mTextureUV);
     if (realloc) {
+        // NV12: Хрома half-height (height / 2)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, width / 2, height / 2, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, nullptr);
     }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width / 2, height / 2, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, uvPlane);
-    glUniform1i(mLocSamplerUV, 1);
+    glUniform1i(mLocSamplerUVNV12, 1);
 
     if (realloc) {
         mTexWidth = width;
         mTexHeight = height;
+        mTexFormat = V4L2_PIX_FMT_NV12;
     }
 
-    glVertexAttribPointer(mLocPos, 2, GL_FLOAT, GL_FALSE, 0, VERTICES);
-    glEnableVertexAttribArray(mLocPos);
+    glVertexAttribPointer(mLocPosNV12, 2, GL_FLOAT, GL_FALSE, 0, VERTICES);
+    glEnableVertexAttribArray(mLocPosNV12);
 
-    glVertexAttribPointer(mLocTexCoord, 2, GL_FLOAT, GL_FALSE, 0, TEX_COORDS);
-    glEnableVertexAttribArray(mLocTexCoord);
+    glVertexAttribPointer(mLocTexCoordNV12, 2, GL_FLOAT, GL_FALSE, 0, TEX_COORDS);
+    glEnableVertexAttribArray(mLocTexCoordNV12);
+
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    eglSwapBuffers(mEglDisplay, mEglSurface);
+}
+
+void TvdPlayer::renderFrameNV16(const uint8_t* data, int width, int height) {
+    if (!mProgramNV16) return;
+
+    EGLint sw = 0, sh = 0;
+    eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
+    eglQuerySurface(mEglDisplay, mEglSurface, EGL_HEIGHT, &sh);
+    if (sw <= 0 || sh <= 0) return;
+
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    int vw = sw, vh = sh;
+    if (sw * 3 > sh * 4) {
+        vw = sh * 4 / 3;
+    } else {
+        vh = sw * 3 / 4;
+    }
+    glViewport((sw - vw) / 2, (sh - vh) / 2, vw, vh);
+
+    glUseProgram(mProgramNV16);
+
+    const uint8_t* yPlane = data;
+    const uint8_t* uvPlane = data + (width * height);
+
+    const bool realloc = (width != mTexWidth || height != mTexHeight || mTexFormat != V4L2_PIX_FMT_NV16);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, mTextureY);
+    if (realloc) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE, width, height, 0, GL_LUMINANCE, GL_UNSIGNED_BYTE, nullptr);
+    }
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_LUMINANCE, GL_UNSIGNED_BYTE, yPlane);
+    glUniform1i(mLocSamplerYNV16, 0);
+
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, mTextureUV);
+    if (realloc) {
+        // NV16: Хрома full-height (height), по 2 байта на пиксель по ширине (width / 2 texels)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, width / 2, height, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, nullptr);
+    }
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width / 2, height, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, uvPlane);
+    glUniform1i(mLocSamplerUVNV16, 1);
+
+    if (realloc) {
+        mTexWidth = width;
+        mTexHeight = height;
+        mTexFormat = V4L2_PIX_FMT_NV16;
+    }
+
+    glVertexAttribPointer(mLocPosNV16, 2, GL_FLOAT, GL_FALSE, 0, VERTICES);
+    glEnableVertexAttribArray(mLocPosNV16);
+
+    glVertexAttribPointer(mLocTexCoordNV16, 2, GL_FLOAT, GL_FALSE, 0, TEX_COORDS);
+    glEnableVertexAttribArray(mLocTexCoordNV16);
 
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
@@ -470,6 +589,7 @@ void TvdPlayer::generateTestPattern(uint8_t* buffer, int width, int height, int 
     static const uint8_t barsV[] = { 128, 146,  16,  34, 222, 240, 110, 128 };
 
     int barWidth = width / 8;
+    if (barWidth <= 0) barWidth = 1;
     int movingX = (frameIndex * 8) % width;
 
     for (int y = 0; y < height; ++y) {
@@ -483,12 +603,22 @@ void TvdPlayer::generateTestPattern(uint8_t* buffer, int width, int height, int 
         }
     }
 
-    for (int y = 0; y < height / 2; ++y) {
+    const bool isNv16 = (mPixelFormat == V4L2_PIX_FMT_NV16);
+    const int uvRows = isNv16 ? height : (height / 2);
+
+    for (int y = 0; y < uvRows; ++y) {
         for (int x = 0; x < width / 2; ++x) {
             int barIdx = ((x * 2) / barWidth) % 8;
             int uvIdx = (y * (width / 2) + x) * 2;
-            uvPlane[uvIdx] = barsU[barIdx];
-            uvPlane[uvIdx + 1] = barsV[barIdx];
+            uint8_t u = barsU[barIdx];
+            uint8_t v = barsV[barIdx];
+            if (mUvSwap) {
+                uvPlane[uvIdx] = v;
+                uvPlane[uvIdx + 1] = u;
+            } else {
+                uvPlane[uvIdx] = u;
+                uvPlane[uvIdx + 1] = v;
+            }
         }
     }
 }
@@ -503,14 +633,18 @@ void TvdPlayer::captureLoop(std::promise<bool> eglReady) {
     }
     eglReady.set_value(true);
 
-    LOGI("Worker capture loop started (MockMode=%d)", mMockMode ? 1 : 0);
+    LOGI("Worker capture loop started (MockMode=%d, format=%s, uvSwap=%d)",
+         mMockMode ? 1 : 0, (mPixelFormat == V4L2_PIX_FMT_NV16) ? "NV16" : "NV12", mUvSwap ? 1 : 0);
 
     if (mMockMode) {
-        std::vector<uint8_t> testBuf((size_t)mWidth * mHeight * 3 / 2);
+        const size_t testSize = (mPixelFormat == V4L2_PIX_FMT_NV16) ?
+                                ((size_t)mWidth * mHeight * 2) :
+                                ((size_t)mWidth * mHeight * 3 / 2);
+        std::vector<uint8_t> testBuf(testSize);
         int frameIdx = 0;
         while (mRunning.load()) {
             generateTestPattern(testBuf.data(), mWidth, mHeight, frameIdx++);
-            renderFrameNV12(testBuf.data(), mWidth, mHeight);
+            renderFrame(testBuf.data(), mWidth, mHeight);
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
         }
         closeEgl();
@@ -536,7 +670,6 @@ void TvdPlayer::captureLoop(std::promise<bool> eglReady) {
             continue;
         }
         if (pfd.revents & POLLERR) {
-            // vb2 отдаёт POLLERR, если очередь пуста/стрим не запущен — не крутимся вхолостую.
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;
         }
@@ -561,14 +694,12 @@ void TvdPlayer::captureLoop(std::promise<bool> eglReady) {
             haveFrame = true;
         }
 
-        // Возвращаем буфер драйверу сразу, до отрисовки: если очередь опустеет,
-        // драйвер начинает стоп/старт захвата на каждом кадре (N1 в TVD_BUGS_AND_PATCH.md).
         if (xioctl(mFd, VIDIOC_QBUF, &buf) < 0) {
             LOGE("VIDIOC_QBUF failed: %s", strerror(errno));
         }
 
         if (haveFrame) {
-            renderFrameNV12(mFrame.data(), mWidth, mHeight);
+            renderFrame(mFrame.data(), mWidth, mHeight);
         }
     }
 
@@ -601,12 +732,14 @@ void TvdPlayer::stopWorker() {
 
 // ---------------------------------------------------------------- публичный API
 
-bool TvdPlayer::start(ANativeWindow* window, const char* devPath, int channel) {
+bool TvdPlayer::start(ANativeWindow* window, const char* devPath, int channel, uint32_t pixelFormat, bool uvSwap) {
     stop();
 
     mWindow = window;
     mDevPath = devPath ? devPath : "/dev/video1";
     mCurrentChannel = channel;
+    mPixelFormat = (pixelFormat == V4L2_PIX_FMT_NV16) ? V4L2_PIX_FMT_NV16 : V4L2_PIX_FMT_NV12;
+    mUvSwap = uvSwap;
 
     if (!initV4l2(mDevPath.c_str(), mCurrentChannel)) {
         stop();
@@ -635,8 +768,6 @@ bool TvdPlayer::setChannel(int channel) {
         return true;
     }
 
-    // Драйвер не даёт менять вход во время захвата (S_INPUT -> EBUSY),
-    // поэтому перезапускаем захват целиком на том же окне.
     stopWorker();
     closeV4l2();
 
@@ -647,6 +778,55 @@ bool TvdPlayer::setChannel(int channel) {
     if (!startWorker()) {
         closeV4l2();
         return false;
+    }
+    return true;
+}
+
+bool TvdPlayer::setPixelFormat(uint32_t format) {
+    uint32_t targetFmt = (format == V4L2_PIX_FMT_NV16) ? V4L2_PIX_FMT_NV16 : V4L2_PIX_FMT_NV12;
+    if (mPixelFormat == targetFmt) {
+        return true;
+    }
+    mPixelFormat = targetFmt;
+    LOGI("Pixel format switched to %s", (targetFmt == V4L2_PIX_FMT_NV16) ? "NV16" : "NV12");
+
+    if (!mRunning.load() || mMockMode) {
+        return true;
+    }
+
+    stopWorker();
+    closeV4l2();
+
+    if (!initV4l2(mDevPath.c_str(), mCurrentChannel)) {
+        LOGE("Restart on format change failed");
+        return false;
+    }
+    if (!startWorker()) {
+        closeV4l2();
+        return false;
+    }
+    return true;
+}
+
+bool TvdPlayer::setUvSwap(bool swap) {
+    mUvSwap = swap;
+    LOGI("UV Swap set to %d", swap ? 1 : 0);
+
+    if (mMockMode) {
+        return true;
+    }
+
+    if (mFd >= 0) {
+        struct v4l2_streamparm p;
+        memset(&p, 0, sizeof(p));
+        p.type = V4L2_BUF_TYPE_PRIVATE;
+        p.parm.raw_data[0] = TVD_UV_SWAP;
+        p.parm.raw_data[1] = mUvSwap ? 1 : 0;
+        if (xioctl(mFd, VIDIOC_S_PARM, &p) < 0) {
+            LOGE("On-the-fly VIDIOC_S_PARM(TVD_UV_SWAP=%d) failed: %s", mUvSwap ? 1 : 0, strerror(errno));
+            return false;
+        }
+        LOGI("On-the-fly VIDIOC_S_PARM(TVD_UV_SWAP=%d) applied", mUvSwap ? 1 : 0);
     }
     return true;
 }

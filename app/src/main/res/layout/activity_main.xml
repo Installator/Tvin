@@ -5,6 +5,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#121212"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
     tools:context=".MainActivity">
 
     <!-- Video Preview Surface -->
@@ -23,6 +25,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#80000000"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
         android:orientation="vertical"
         android:padding="8dp"
         app:layout_constraintTop_toTopOf="parent">
@@ -59,6 +63,14 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
+            <ImageView
+                android:id="@+id/ivStatusCircle"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@string/status_capture_description"
+                android:src="@drawable/ic_status_stopped" />
+
             <Button
                 android:id="@+id/btnStartStop"
                 android:layout_width="wrap_content"
@@ -66,7 +78,7 @@
                 android:text="Старт" />
         </LinearLayout>
 
-        <!-- Bottom Row: Channel Selectors -->
+        <!-- Second Row: Channel Selectors -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -117,6 +129,54 @@
                     android:text="CH 4"
                     android:textColor="#FFFFFF" />
             </RadioGroup>
+        </LinearLayout>
+
+        <!-- Third Row: Format & UV Swap -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Формат:"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
+
+            <RadioGroup
+                android:id="@+id/rgFormat"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/rbNv12"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="NV12 (4:2:0)"
+                    android:textColor="#FFFFFF" />
+
+                <RadioButton
+                    android:id="@+id/rbNv16"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="NV16 (4:2:2)"
+                    android:textColor="#FFFFFF" />
+            </RadioGroup>
+
+            <CheckBox
+                android:id="@+id/cbUvSwap"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:checked="true"
+                android:text="UV Swap"
+                android:textColor="#FFFFFF" />
         </LinearLayout>
     </LinearLayout>
 

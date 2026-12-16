@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Tvin</string>
+    <string name="status_capture_description">Статус захвата</string>
 </resources>
