@@ -33,6 +33,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         binding.surfaceView.holder.addCallback(this)
 
+        TvdPlayer.loadError?.let { err ->
+            binding.tvStatus.text = "Статус: нативная библиотека не загружена"
+            Toast.makeText(this, "Не загрузилась libsunxi_tvin.so:\n$err", Toast.LENGTH_LONG).show()
+        }
+
         val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
         checkDeviceAccess(devPath)
 

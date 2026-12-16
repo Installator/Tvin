@@ -19,6 +19,8 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags "-std=c++17"
+                // libc++ статически: на Android 4.2 нет системной libc++_shared.so
+                arguments "-DANDROID_STL=c++_static"
                 // M1 (A20) = armeabi-v7a; x86 — только для эмулятора
                 abiFilters 'armeabi-v7a', 'x86'
             }
@@ -45,6 +47,15 @@ android {
     }
     buildFeatures {
         viewBinding true
+    }
+
+    // Android 4.2 сам распаковывает .so из APK в /data/app-lib/<pkg>/.
+    // Старый (legacy) формат упаковки: .so сжаты, extractNativeLibs=true —
+    // так, как ждёт установщик Android 4.x.
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging true
+        }
     }
     buildToolsVersion '36.0.0'
 }
