@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Tvin</string>
     <string name="status_capture_description">Статус захвата</string>
+    <string name="toggle_panel_description">Свернуть/Развернуть настройки</string>
 </resources>

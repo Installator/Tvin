@@ -19,164 +19,194 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <!-- Top Overlay Control Panel -->
+    <!-- Top Settings Panel Container -->
     <LinearLayout
-        android:id="@+id/controlPanel"
+        android:id="@+id/panelContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#80000000"
-        android:focusable="true"
-        android:focusableInTouchMode="true"
         android:orientation="vertical"
-        android:padding="8dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <!-- Top Row: Device Path & Status -->
+        <!-- Top Overlay Control Panel -->
         <LinearLayout
+            android:id="@+id/controlPanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:background="#80000000"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:orientation="vertical"
+            android:padding="8dp">
+
+            <!-- Top Row: Device Path & Status -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etDevicePath"
+                    android:layout_width="140dp"
+                    android:layout_height="wrap_content"
+                    android:background="#33FFFFFF"
+                    android:hint="/dev/video1"
+                    android:inputType="text"
+                    android:padding="6dp"
+                    android:text="/dev/video1"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#AAAAAA"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvStatus"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="Статус: Не запущен"
+                    android:textColor="#00FF00"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/ivStatusCircle"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginEnd="8dp"
+                    android:contentDescription="@string/status_capture_description"
+                    android:src="@drawable/ic_status_stopped" />
+
+                <Button
+                    android:id="@+id/btnStartStop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Старт" />
+            </LinearLayout>
+
+            <!-- Second Row: Channel Selectors -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Канал CVBS:"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgChannels"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rbCh0"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="CH 1"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbCh1"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CH 2"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbCh2"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CH 3"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbCh3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="CH 4"
+                        android:textColor="#FFFFFF" />
+                </RadioGroup>
+            </LinearLayout>
+
+            <!-- Third Row: Format & UV Swap -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Формат:"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgFormat"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rbNv12"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="NV12 (4:2:0)"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbNv16"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="NV16 (4:2:2)"
+                        android:textColor="#FFFFFF" />
+                </RadioGroup>
+
+                <CheckBox
+                    android:id="@+id/cbUvSwap"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:checked="true"
+                    android:text="UV Swap"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Strip with arrow (Toggle handle) at top center -->
+        <LinearLayout
+            android:id="@+id/btnTogglePanel"
+            android:layout_width="80dp"
+            android:layout_height="28dp"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/bg_toggle_handle"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
             android:orientation="horizontal">
-
-            <EditText
-                android:id="@+id/etDevicePath"
-                android:layout_width="140dp"
-                android:layout_height="wrap_content"
-                android:background="#33FFFFFF"
-                android:hint="/dev/video1"
-                android:inputType="text"
-                android:padding="6dp"
-                android:text="/dev/video1"
-                android:textColor="#FFFFFF"
-                android:textColorHint="#AAAAAA"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:text="Статус: Не запущен"
-                android:textColor="#00FF00"
-                android:textSize="14sp"
-                android:textStyle="bold" />
 
             <ImageView
-                android:id="@+id/ivStatusCircle"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="8dp"
-                android:contentDescription="@string/status_capture_description"
-                android:src="@drawable/ic_status_stopped" />
-
-            <Button
-                android:id="@+id/btnStartStop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Старт" />
-        </LinearLayout>
-
-        <!-- Second Row: Channel Selectors -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Канал CVBS:"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
-
-            <RadioGroup
-                android:id="@+id/rgChannels"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:orientation="horizontal">
-
-                <RadioButton
-                    android:id="@+id/rbCh0"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="CH 1"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rbCh1"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="CH 2"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rbCh2"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="CH 3"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rbCh3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="CH 4"
-                    android:textColor="#FFFFFF" />
-            </RadioGroup>
-        </LinearLayout>
-
-        <!-- Third Row: Format & UV Swap -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Формат:"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
-
-            <RadioGroup
-                android:id="@+id/rgFormat"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:orientation="horizontal">
-
-                <RadioButton
-                    android:id="@+id/rbNv12"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="NV12 (4:2:0)"
-                    android:textColor="#FFFFFF" />
-
-                <RadioButton
-                    android:id="@+id/rbNv16"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="NV16 (4:2:2)"
-                    android:textColor="#FFFFFF" />
-            </RadioGroup>
-
-            <CheckBox
-                android:id="@+id/cbUvSwap"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="16dp"
-                android:checked="true"
-                android:text="UV Swap"
-                android:textColor="#FFFFFF" />
+                android:id="@+id/ivToggleArrow"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@string/toggle_panel_description"
+                android:src="@drawable/ic_chevron_up" />
         </LinearLayout>
     </LinearLayout>
 

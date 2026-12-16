@@ -18,6 +18,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var currentChannel = 0
     private var currentFormat = TvdPlayer.FMT_NV12
     private var isUvSwap = true
+    private var isPanelExpanded = true
+    private var hasAutoCollapsedSignal = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val statusRunnable = object : Runnable {
@@ -52,6 +54,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         }
 
+        binding.btnTogglePanel.setOnClickListener {
+            togglePanel()
+        }
+
         binding.rgChannels.setOnCheckedChangeListener { _, checkedId ->
             currentChannel = when (checkedId) {
                 R.id.rbCh0 -> 0
@@ -60,6 +66,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 R.id.rbCh3 -> 3
                 else -> 0
             }
+            hasAutoCollapsedSignal = false
             if (isStreaming) {
                 try {
                     if (!TvdPlayer.setChannel(currentChannel)) {
@@ -149,6 +156,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun stopStream() {
         isStreaming = false
+        hasAutoCollapsedSignal = false
         handler.removeCallbacks(statusRunnable)
         try {
             TvdPlayer.stop()
@@ -158,6 +166,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         binding.btnStartStop.text = "Старт"
         binding.tvStatus.text = "Статус: Остановлен"
         updateStatusCircle(hasSignal = false)
+        expandPanel()
     }
 
     private fun updateSignalStatus() {
@@ -179,6 +188,74 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             hasSignal = false
         }
         updateStatusCircle(hasSignal)
+
+        if (isStreaming && hasSignal) {
+            if (!hasAutoCollapsedSignal) {
+                hasAutoCollapsedSignal = true
+                if (isPanelExpanded) {
+                    collapsePanel()
+                }
+            }
+        } else {
+            hasAutoCollapsedSignal = false
+        }
+    }
+
+    private fun togglePanel() {
+        if (isPanelExpanded) {
+            collapsePanel()
+        } else {
+            expandPanel()
+        }
+    }
+
+    private fun collapsePanel(animated: Boolean = true) {
+        if (!isPanelExpanded && animated) return
+        isPanelExpanded = false
+
+        val panelHeight = binding.controlPanel.height
+        val targetY = if (panelHeight > 0) {
+            -panelHeight.toFloat()
+        } else {
+            binding.controlPanel.measure(
+                View.MeasureSpec.makeMeasureSpec(binding.root.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            -binding.controlPanel.measuredHeight.toFloat()
+        }
+
+        if (animated) {
+            binding.panelContainer.animate()
+                .translationY(targetY)
+                .setDuration(300)
+                .start()
+            binding.ivToggleArrow.animate()
+                .rotation(180f)
+                .setDuration(300)
+                .start()
+        } else {
+            binding.panelContainer.translationY = targetY
+            binding.ivToggleArrow.rotation = 180f
+        }
+    }
+
+    private fun expandPanel(animated: Boolean = true) {
+        if (isPanelExpanded && animated) return
+        isPanelExpanded = true
+
+        if (animated) {
+            binding.panelContainer.animate()
+                .translationY(0f)
+                .setDuration(300)
+                .start()
+            binding.ivToggleArrow.animate()
+                .rotation(0f)
+                .setDuration(300)
+                .start()
+        } else {
+            binding.panelContainer.translationY = 0f
+            binding.ivToggleArrow.rotation = 0f
+        }
     }
 
     private var isBlinking = false
