@@ -7,6 +7,7 @@
 #include <linux/videodev2.h>
 #include <atomic>
 #include <cstdint>
+#include <condition_variable>
 #include <future>
 #include <mutex>
 #include <thread>
@@ -22,14 +23,11 @@ struct V4l2Buffer {
     size_t length = 0;
 };
 
-// Все публичные методы вызываются из одного (UI) потока через JNI.
-// EGL/GL живут только в рабочем потоке (captureLoop).
 class TvdPlayer {
 public:
     TvdPlayer();
     ~TvdPlayer();
 
-    // Возвращает байт статуса TVD (bit0 = захват сигнала, bit4 = PAL) или -1 при ошибке.
     int getSignalStatus(const char* devPath, int channel);
     bool start(ANativeWindow* window, const char* devPath, int channel, uint32_t pixelFormat = V4L2_PIX_FMT_NV12, bool uvSwap = true);
     void stop();
@@ -37,6 +35,8 @@ public:
     bool setChannel(int channel);
     bool setPixelFormat(uint32_t format);
     bool setUvSwap(bool swap);
+    bool setDeinterlace(bool enabled);
+    bool setCropTop(float cropPercent);
     bool isMockMode() const { return mMockMode; }
 
     bool startRecordingAvi(const char* filepath);
@@ -44,7 +44,8 @@ public:
     bool isRecordingAvi() const { return mAviRecording.load(); }
 
 private:
-    void captureLoop(std::promise<bool> eglReady);
+    void captureLoop();
+    void renderLoop(std::promise<bool> eglReady);
     bool startWorker();
     void stopWorker();
 
@@ -60,23 +61,31 @@ private:
     void renderFrameNV16(const uint8_t* data, int width, int height);
     void generateTestPattern(uint8_t* buffer, int width, int height, int frameIndex);
 
-    ANativeWindow* mWindow = nullptr;   // владеем ссылкой (ANativeWindow_fromSurface)
+    ANativeWindow* mWindow = nullptr;
     int mFd = -1;
     int mWidth = 720;
     int mHeight = 576;
     int mCurrentChannel = 0;
     uint32_t mPixelFormat = V4L2_PIX_FMT_NV12;
     bool mUvSwap = true;
+    bool mDeinterlace = true;
+    float mCropTop = 0.05f; // 5% obrezka сверху
     std::string mDevPath = "/dev/video1";
     bool mMockMode = false;
 
     std::vector<V4l2Buffer> mBuffers;
-    std::vector<uint8_t> mFrame;        // копия кадра, чтобы сразу вернуть буфер драйверу
+    std::vector<uint8_t> mFrame;
 
     std::atomic<bool> mRunning{false};
-    std::thread mWorkerThread;
+    std::thread mWorkerThread;  // поток V4L2 захвата
+    std::thread mRenderThread;  // поток OpenGL рендеринга
 
-    // EGL & GL (только рабочий поток)
+    std::mutex mFrameMutex;
+    std::condition_variable mFrameCond;
+    std::vector<uint8_t> mLatestFrame;
+    bool mNewFrameAvailable = false;
+
+    // EGL & GL (только рабочий поток рендеринга)
     EGLDisplay mEglDisplay = EGL_NO_DISPLAY;
     EGLSurface mEglSurface = EGL_NO_SURFACE;
     EGLContext mEglContext = EGL_NO_CONTEXT;
@@ -90,6 +99,8 @@ private:
     std::vector<uint8_t> mRgbBuffer;
     void processAviRecording(const uint8_t* data, int width, int height);
 
+    mutable std::mutex mStateMutex;
+
     GLuint mProgramNV12 = 0;
     GLuint mProgramNV16 = 0;
     GLuint mTextureY = 0;
@@ -102,9 +113,17 @@ private:
     GLint mLocTexCoordNV12 = -1;
     GLint mLocSamplerYNV12 = -1;
     GLint mLocSamplerUVNV12 = -1;
+    GLint mLocUvSwapNV12 = -1;
+    GLint mLocDeinterlaceNV12 = -1;
+    GLint mLocCropTopNV12 = -1;
+    GLint mLocTexHeightNV12 = -1;
 
     GLint mLocPosNV16 = -1;
     GLint mLocTexCoordNV16 = -1;
     GLint mLocSamplerYNV16 = -1;
     GLint mLocSamplerUVNV16 = -1;
+    GLint mLocUvSwapNV16 = -1;
+    GLint mLocDeinterlaceNV16 = -1;
+    GLint mLocCropTopNV16 = -1;
+    GLint mLocTexHeightNV16 = -1;
 };

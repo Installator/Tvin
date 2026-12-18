@@ -201,6 +201,32 @@
                     android:text="UV Swap"
                     android:textColor="#FFFFFF" />
             </LinearLayout>
+
+            <!-- Fourth Row: Deinterlace & Crop Top VBI -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/cbDeinterlace"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Убрать гребёнку"
+                    android:textColor="#FFFFFF" />
+
+                <CheckBox
+                    android:id="@+id/cbCropTop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:checked="true"
+                    android:text="Обрезать VBI (5%)"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Strip with arrow (Toggle handle) at top center -->

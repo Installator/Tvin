@@ -129,6 +129,22 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 }
             }
         }
+
+        binding.cbDeinterlace.setOnCheckedChangeListener { _, isChecked ->
+            try {
+                TvdPlayer.setDeinterlace(isChecked)
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Ошибка переключения деинтерлейсинга:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        binding.cbCropTop.setOnCheckedChangeListener { _, isChecked ->
+            try {
+                TvdPlayer.setCropTop(if (isChecked) 0.05f else 0.0f)
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Ошибка настройки обрезки VBI:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun checkDeviceAccess(devPath: String) {
@@ -158,6 +174,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         try {
             val success = TvdPlayer.start(surface, devPath, currentChannel, currentFormat, isUvSwap)
             if (success) {
+                TvdPlayer.setDeinterlace(binding.cbDeinterlace.isChecked)
+                TvdPlayer.setCropTop(if (binding.cbCropTop.isChecked) 0.05f else 0.0f)
+                isStreaming = true
                 isStreaming = true
                 binding.btnStartStop.text = "Стоп"
                 handler.post(statusRunnable)

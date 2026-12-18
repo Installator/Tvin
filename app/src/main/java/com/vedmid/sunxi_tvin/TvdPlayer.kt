@@ -40,6 +40,8 @@ object TvdPlayer {
     external fun nativeSetChannel(channel: Int): Boolean
     external fun nativeSetPixelFormat(pixelFormat: Int): Boolean
     external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
+    external fun nativeSetDeinterlace(enabled: Boolean): Boolean
+    external fun nativeSetCropTop(cropPercent: Float): Boolean
     external fun nativeIsMockMode(): Boolean
     external fun nativeStartRecordingAvi(filepath: String): Boolean
     external fun nativeStopRecordingAvi()
@@ -83,6 +85,16 @@ object TvdPlayer {
     fun setUvSwap(uvSwap: Boolean): Boolean {
         ensureLoaded()
         return nativeSetUvSwap(uvSwap)
+    }
+
+    fun setDeinterlace(enabled: Boolean): Boolean {
+        ensureLoaded()
+        return nativeSetDeinterlace(enabled)
+    }
+
+    fun setCropTop(cropPercent: Float): Boolean {
+        ensureLoaded()
+        return nativeSetCropTop(cropPercent)
     }
 
     fun isMockMode(): Boolean {
