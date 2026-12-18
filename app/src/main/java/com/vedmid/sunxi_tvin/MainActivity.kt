@@ -23,6 +23,7 @@ import java.util.Locale
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var perfMonitor: PerfMonitor
     private var isStreaming = false
     private var isRecording = false
     private var currentChannel = 0
@@ -144,6 +145,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             } catch (e: Throwable) {
                 Toast.makeText(this, "Ошибка настройки обрезки VBI:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
             }
+        }
+
+        perfMonitor = PerfMonitor { cpu0, cpu1, gpu ->
+            binding.tvPerfCpu0.text = String.format(Locale.US, "CPU0 (A7): %3d%%", cpu0)
+            binding.tvPerfCpu1.text = String.format(Locale.US, "CPU1 (A7): %3d%%", cpu1)
+            binding.tvPerfGpu.text  = String.format(Locale.US, "GPU (A20):  %3d%%", gpu)
         }
     }
 
@@ -428,8 +435,19 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        perfMonitor.start(1000L)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        perfMonitor.stop()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        perfMonitor.stop()
         stopBlinking()
         if (isStreaming) {
             stopStream()
