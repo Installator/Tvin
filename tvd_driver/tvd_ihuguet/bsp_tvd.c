@@ -146,7 +146,6 @@ void TVD_set_height(__u32 id,__u32 h)
 	reg_val = REG_RD32(addr_base + 0x134+0x100*id);
 	reg_val &= ~(0x7ff<<16);
 	reg_val |= h<<16;
-	reg_val |= h<<16;
         REG_WR32(addr_base+0x0134+0x100*id, reg_val);
 }
 

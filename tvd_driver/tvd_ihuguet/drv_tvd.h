@@ -49,7 +49,6 @@
 #define BLINK_DELAY   HZ/2
 
 static unsigned video_nr = 1;
-static unsigned first_flag = 0;
 //static struct timer_list timer;
 
 typedef enum
@@ -92,6 +91,7 @@ struct dmaqueue {
 	struct list_head list;
 	unsigned long    frame_jiffies;
 	unsigned int     frames_count;
+	unsigned int     underruns;   /* DMA queue starvations (former "No active queue to serve") */
 };
 
 struct buf_addr {
@@ -141,6 +141,8 @@ struct tvd_dev {
 	/*working state*/
 	unsigned long 	        generating;
 	int			opened;
+	unsigned int            first_flag;
+	unsigned int            starved;   /* DMA queue starved, capture stopped, waiting for new buffers */
 
 	//clock
 	struct clk		*ahb_clk;
@@ -161,6 +163,7 @@ struct tvd_dev {
         unsigned int            hue;
 
         unsigned int            uv_swap;
+        unsigned int            color_valid;   /* set once user sent TVD_COLOR_SET */
 	
         // frame interval (to control fps)
 	struct v4l2_fract       frameival_secs;    // selected by user, in seconds (set to 0/X or X/0 to avoid skipping frames)

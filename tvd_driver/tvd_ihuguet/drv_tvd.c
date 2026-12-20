@@ -27,6 +27,12 @@
 #include <mach/irqs.h>
 #include <linux/regulator/consumer.h>
 #include <linux/types.h>
+#include <linux/dma-mapping.h>
+#include <mach/memory.h>
+
+#ifndef SW_TVD_MEM_BASE
+#error "SW_TVD_MEM_BASE is not defined in mach/memory.h (kernel without TVD DMA pool)"
+#endif
 
 
 #include "bsp_tvd.h"
@@ -159,6 +165,8 @@ static struct input_cnf inputs[] = {
 
 
 static int tvd_clk_init(struct tvd_dev *dev,int interface);
+static int stop_generating(struct tvd_dev *dev);
+static inline void set_addr(struct tvd_dev *dev,struct buffer *buf);
 
 
 static int is_generating(struct tvd_dev *dev)
@@ -169,19 +177,21 @@ static int is_generating(struct tvd_dev *dev)
 static int start_generating(struct tvd_dev *dev)
 {
 	struct dmaqueue *dma_q = &dev->vidq;
+	struct buffer *buf;
 	int i;
-	
+
 	__dbg("%s\n", __FUNCTION__);
-	
+
 	if (is_generating(dev)) {
 		__err("stream has been already on\n");
 		return 0;
 	}
-	
+
 	/* Resets frame counters */
 	dma_q->frame_jiffies = jiffies;
 	dma_q->frames_count = 0;
-	
+	dma_q->underruns = 0;
+
 	/* Configure interrupts and set TVD to start capturing */
 	for(i = 0; i < 4; i++) {
 		if(dev->channel_index[i]){
@@ -189,13 +199,20 @@ static int start_generating(struct tvd_dev *dev)
 			break;
 		}
 	}
-	TVD_irq_status_clear(dev->channel_irq,TVD_FRAME_DONE);	
+	TVD_irq_status_clear(dev->channel_irq,TVD_FRAME_DONE);
 	TVD_irq_enable(dev->channel_irq,TVD_FRAME_DONE);
+
+	/* Set address of first buffer before starting capture */
+	if (!list_empty(&dma_q->list)) {
+		buf = list_entry(dma_q->list.next, struct buffer, list);
+		set_addr(dev, buf);
+	}
+
 	for(i = 0; i < 4; i++) {
 		if(dev->channel_index[i])
 			TVD_capture_on(i);
 	}
-	
+
 	/* Set generating flag and return */
 	set_bit(0, &dev->generating);
 	return 0;
@@ -204,6 +221,7 @@ static int start_generating(struct tvd_dev *dev)
 static int stop_generating(struct tvd_dev *dev)
 {
 	struct dmaqueue *dma_q = &dev->vidq;
+	unsigned long flags;
 	int i;
 
 	__dbg("%s\n", __FUNCTION__);
@@ -225,14 +243,13 @@ static int stop_generating(struct tvd_dev *dev)
 			TVD_capture_off(i);
 	}
 
-	/*
-	 * TODO:
-	 * Typical driver might need to wait here until dma engine stops.
-	 * In this case we can abort imiedetly, so it's just a noop.
-	 * Is TVD_capture_off enough to stop writing to the buffer?
-	 */
+	/* DMA fence: capture_off does not abort an in-flight frame, wait for
+	 * frame-done (max one frame) before buffers are handed back */
+	for(i = 0; i < 40 && TVD_irq_status_get(dev->channel_irq, TVD_FRAME_DONE) == 0; i++)
+		udelay(250); /* 40 * 250us = 10 ms > 1 frame at 25 fps */
 
-	/* Release all active buffers */
+	/* Release all active buffers under slock: tvd_irq() may be running */
+	spin_lock_irqsave(&dev->slock, flags);
 	while (!list_empty(&dma_q->list)) {
 		struct buffer *buf;
 		buf = list_entry(dma_q->list.next, struct buffer, list);
@@ -240,9 +257,13 @@ static int stop_generating(struct tvd_dev *dev)
 		vb2_buffer_done(&buf->vb, VB2_BUF_STATE_ERROR);
 		__dbg("Buffer removed from dma queue: %d\n", buf->vb.v4l2_buf.index);
 	}
+	dev->starved = 0;
+	spin_unlock_irqrestore(&dev->slock, flags);
+
+	printk(KERN_INFO "tvd: stop_generating: frames=%u underruns=%u\n", dma_q->frames_count, dma_q->underruns);
 
 	/* Clear flags and return */
-	first_flag = 0;
+	dev->first_flag = 0;
 	clear_bit(0, &dev->generating);
 	return 0;
 }
@@ -319,6 +340,10 @@ static int apply_format (struct tvd_dev *dev)
 	}
 	
 	TVD_config(dev->interface, dev->system);
+	/* TVD_config() resets the block and rewrites reg 0x18, restore user settings */
+	TVD_uv_swap(dev->uv_swap);
+	if (dev->color_valid)
+		TVD_set_color(0, dev->luma, dev->contrast, dev->saturation, dev->hue);
 	for (i = 0; i < 4; i++) {
 		if (dev->channel_index[i]) {
 			TVD_set_fmt(i, dev->fmt->output_fmt);
@@ -344,13 +369,23 @@ static int apply_format (struct tvd_dev *dev)
 
 static irqreturn_t tvd_irq(int irq, void *priv)
 {
-	struct buffer *buf;	
+	struct buffer *buf;
 	struct tvd_dev *dev = (struct tvd_dev *)priv;
 	struct dmaqueue *dma_q = &dev->vidq;
-	
+	int i;
+
 	spin_lock(&dev->slock);
-	if (first_flag == 0) {
-		first_flag=1;
+	if (dev->first_flag == 0) {
+		dev->first_flag=1;
+		if (list_empty(&dma_q->list) || &dma_q->list == dma_q->list.next->next) {
+			for(i = 0; i < 4; i++) {
+				if(dev->channel_index[i])
+					TVD_capture_off(i);
+			}
+			dev->starved = 1;
+			dma_q->underruns++;
+			goto unlock;
+		}
 		goto set_next_addr;
 	}
 	
@@ -361,9 +396,16 @@ static irqreturn_t tvd_irq(int irq, void *priv)
 	}
 	dma_q->frame_jiffies = jiffies;
 	
-	/* if there are no queued buffers, exit */
+	/* if there are no queued buffers, the DMA would keep writing into the buffer
+	 * we just handed to userspace: stop the engine, a new buffer re-arms it */
 	if (list_empty(&dma_q->list)) {
 		__err("No active queue to serve\n");
+		for(i = 0; i < 4; i++) {
+			if(dev->channel_index[i])
+				TVD_capture_off(i);
+		}
+		dev->starved = 1;
+		dma_q->underruns++;
 		goto unlock;
 	}
 
@@ -387,16 +429,18 @@ static irqreturn_t tvd_irq(int irq, void *priv)
 	}*/
 	
 	/* judge if the frame queue has been written to the last */
-	if (list_empty(&dma_q->list)) {		
-		__dbg("No more free frame\n");		
-		goto unlock;	
+	/* need at least two buffers: the one being captured now and the next one */
+	if (list_empty(&dma_q->list) || &dma_q->list == dma_q->list.next->next) {
+		__dbg("No more free frame\n");
+		for(i = 0; i < 4; i++) {
+			if(dev->channel_index[i])
+				TVD_capture_off(i);
+		}
+		dev->starved = 1;
+		dma_q->underruns++;
+		goto unlock;
 	}
-	
-	if ((&dma_q->list) == dma_q->list.next->next) {
-		__dbg("No more free frame on next time\n");		
-		goto unlock;	
-	}
-		
+
 set_next_addr:
 	/* next frame is being writen to first buffer of the queue, set address of second buffer for next time */
 	buf = list_entry(dma_q->list.next->next,struct buffer, list);
@@ -404,9 +448,9 @@ set_next_addr:
 
 unlock:
 	spin_unlock(&dev->slock);
-	
+
 	TVD_irq_status_clear(dev->channel_irq, TVD_FRAME_DONE);
-	
+
 	return IRQ_HANDLED;
 }
 
@@ -641,7 +685,15 @@ static int tvd_open(struct file *file)
 	tvd_clk_open(dev);
 
 	TVD_init(dev->regs);
-	
+
+	/* reset per-open state: uv_swap and color_valid should not carry over from previous sessions */
+	dev->uv_swap = 0;
+	dev->color_valid = 0;
+	dev->starved = 0;
+
+	/* restore TVD registers from saved dev state (format/size/system) */
+	apply_format(dev);
+
 	dev->opened=1;
 	
 	return 0;
@@ -653,6 +705,8 @@ static int tvd_close(struct file *file)
 	
 	__dbg("%s\n", __FUNCTION__); 
 	
+	/* stop capture engine before disabling clocks and releasing buffers */
+	stop_generating(dev);
 	tvd_clk_close(dev);
 	
 	vb2_queue_release(&dev->vb_vidq);
@@ -806,25 +860,25 @@ static int vidioc_g_fmt_vid_cap(struct file *file, void *priv,struct v4l2_format
 
 static int vidioc_s_fmt_vid_cap(struct file *file, void *priv,struct v4l2_format *format)
 {
-	__dbg("%s\n", __FUNCTION__);
-	
 	struct tvd_dev *dev = video_drvdata(file);
 	struct frmsize *frmsize;
-	
+
+	__dbg("%s\n", __FUNCTION__);
+
 	/* check errors */
 	if (format->type != V4L2_BUF_TYPE_VIDEO_CAPTURE) {
 		__err("%s: wrong buffer type (%d), only V4L2_BUF_TYPE_VIDEO_CAPTURE is supported\n", __FUNCTION__, format->type);
 		return -EINVAL;
 	}
-	
+
 	if (is_generating(dev)) {
 		__err("%s: device busy\n", __func__);
 		return -EBUSY;
 	}
-	
+
 	/* check if format is valid, correct it if not */
 	vidioc_try_fmt_vid_cap(file, priv, format);
-	
+
 	/* save and apply the new format */
 	frmsize = get_frmsize(dev->input, format->fmt.pix.width, format->fmt.pix.height);
 
@@ -840,7 +894,7 @@ static int vidioc_s_fmt_vid_cap(struct file *file, void *priv,struct v4l2_format
 	dev->channel_index[1] = inputs[dev->input].channel_idx[1];
 	dev->channel_index[2] = inputs[dev->input].channel_idx[2];
 	dev->channel_index[3] = inputs[dev->input].channel_idx[3];
-	
+
 	return apply_format(dev);
 }
 
@@ -890,7 +944,7 @@ static int vidioc_s_fmt_type_private(struct file *file, void *priv,struct v4l2_f
 	dev->channel_index[3]   = format->fmt.raw_data[13];
 	dev->width              = dev->column * (dev->format ? 704 : 720);
 	dev->height             = dev->row * (dev->system ? 576 : 480);
-	dev->fmt                = &formats[0]; // NV12
+	/* dev->fmt is NOT reset - allow vidioc_s_fmt_vid_cap() to set NV12 or NV16 */
 
 	return apply_format(dev);
 }
@@ -924,6 +978,7 @@ static int vidioc_qbuf(struct file *file, void *priv, struct v4l2_buffer *p)
 static int vidioc_dqbuf(struct file *file, void *priv, struct v4l2_buffer *p)
 {
 	int ret;
+	int i;
 	struct tvd_dev *dev = video_drvdata(file);
 	__dbg("%s: buffer dequeue requested\n", __FUNCTION__);
 
@@ -934,7 +989,7 @@ static int vidioc_dqbuf(struct file *file, void *priv, struct v4l2_buffer *p)
 	else                     {__err("%s: error dequeueing, error %d\n", __FUNCTION__, -ret);}
 	
 	#if DIRTY_HACK_RETURN_DMA_ADDR
-	for (int i = 0; i < dev->vb_vidq.num_buffers; i++) {
+	for (i = 0; i < dev->vb_vidq.num_buffers; i++) {
 		if (dev->vb_vidq.bufs[i]->v4l2_buf.index == p->index)
 			p->reserved = vb2_dma_contig_plane_dma_addr(dev->vb_vidq.bufs[i], 0);
 	}
@@ -1069,9 +1124,8 @@ static int vidioc_g_ctrl(struct file *file, void *priv,struct v4l2_control *ctrl
 
 static int vidioc_s_ctrl(struct file *file, void *priv,struct v4l2_control *ctrl)
 {
-	struct tvd_dev *dev = video_drvdata(file);	
 	__dbg("%s\n", __FUNCTION__);
-	
+
 	return -EINVAL;
 }
 
@@ -1108,6 +1162,7 @@ static int vidioc_s_parm(struct file *file, void *priv,struct v4l2_streamparm *p
 			dev->contrast   = parms->parm.raw_data[2];
 			dev->saturation = parms->parm.raw_data[3];
 			dev->hue        = parms->parm.raw_data[4];
+			dev->color_valid = 1;
 			TVD_set_color(0,dev->luma,dev->contrast,dev->saturation,dev->hue);
 		}
 		else if(parms->parm.raw_data[0] == TVD_UV_SWAP)
@@ -1293,14 +1348,30 @@ static void buffer_queue(struct vb2_buffer *vb)
 	struct buffer *buf = container_of(vb, struct buffer, vb);
 	struct dmaqueue *vidq = &dev->vidq;
 	unsigned long flags = 0;
+	int i;
 
 	__dbg("%s: buffer %d\n", __FUNCTION__, vb->v4l2_buf.index);
 
 	/* buffer is queued and we have now the control of it */
 	spin_lock_irqsave(&dev->slock, flags);
-	if (list_empty(&vidq->list) || (&vidq->list) == vidq->list.next->next)
-		set_addr(dev, buf); /* if there was no next frame in dma queue, set it address */
 	list_add_tail(&buf->list, &vidq->list); /* add buffer to dma queue */
+	if (dev->starved) {
+		/* engine was stopped on underrun: restart pipeline from a known phase */
+		dev->starved = 0;
+		dev->first_flag = 0; /* first IRQ re-arms the pipeline (set_addr on list.next->next) */
+		/* reset color/UV state when signal is unstable */
+		dev->uv_swap = 0;
+		dev->color_valid = 0;
+		/* restart TVD capture without full reconfiguration to avoid jitter */
+		for(i = 0; i < 4; i++) {
+			if(dev->channel_index[i]) {
+				TVD_capture_off(i);
+				TVD_capture_on(i);
+			}
+		}
+		TVD_irq_enable(dev->channel_irq, TVD_FRAME_DONE);
+		TVD_irq_status_clear(dev->channel_irq, TVD_FRAME_DONE);
+	}
 	spin_unlock_irqrestore(&dev->slock, flags);
 }
 
@@ -1444,11 +1515,26 @@ static int tvd_probe(struct platform_device *pdev)
 
 	__inf("V4L2 device registered as %s\n",video_device_node_name(vfd));
 	
+	/*
+	 * Attach the reserved pool: dma_alloc_coherent() (used by vb2-dma-contig)
+	 * checks per-device memory first, so buffers never touch the small
+	 * shared consistent DMA window nor the fragmented page allocator.
+	 */
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (!res || !(dma_declare_coherent_memory(&pdev->dev, res->start, res->start,
+				resource_size(res), DMA_MEMORY_MAP | DMA_MEMORY_EXCLUSIVE) & DMA_MEMORY_MAP)) {
+		__err("failed to declare DMA pool\n");
+		ret = -ENOMEM;
+		goto unreg_vdev;
+	}
+	__inf("DMA pool 0x%08x, %u KB\n", res->start, resource_size(res) >> 10);
+
 	/* init videobuf2 allocation */
 	dev->alloc_ctx = vb2_dma_contig_init_ctx(&pdev->dev);
 	if (IS_ERR(dev->alloc_ctx)) {
 		__err("DMA contig init error\n");
-		goto unreg_vdev;
+		ret = PTR_ERR(dev->alloc_ctx);
+		goto release_dma_mem;
 	}
 
 	/* init video buffer queue */
@@ -1491,6 +1577,10 @@ static int tvd_probe(struct platform_device *pdev)
 	dev->frameival_secs.numerator   = 0;
 	dev->frameival_secs.denominator = 0;
 	dev->frameival_jiffies          = 0;
+	dev->first_flag                 = 0;
+	dev->starved                      = 0;
+	dev->color_valid                = 0;
+	dev->uv_swap                    = 0;
 	TVD_init(dev->regs);
 	ret = apply_format(dev);
 
@@ -1498,6 +1588,8 @@ static int tvd_probe(struct platform_device *pdev)
 
 clean_alloc_ctx:
 	vb2_dma_contig_cleanup_ctx(dev->alloc_ctx);
+release_dma_mem:
+	dma_release_declared_memory(&pdev->dev);
 unreg_vdev:
 	video_unregister_device(dev->vfd);
 rel_vdev:
@@ -1547,6 +1639,7 @@ static int __devexit tvd_remove(struct platform_device *pdev)
 {
 	struct tvd_dev *dev=(struct tvd_dev *)dev_get_drvdata(&(pdev)->dev);	
 	vb2_dma_contig_cleanup_ctx(dev->alloc_ctx);
+	dma_release_declared_memory(&pdev->dev);
 	free_irq(dev->irq, dev);//	
 	tvd_clk_exit(dev);
 	iounmap(dev->regs);
@@ -1564,6 +1657,7 @@ static int tvd_suspend(struct platform_device *pdev, pm_message_t state)
 	__dbg("%s\n", __FUNCTION__);
 	
 	if (dev->opened==1) {
+		stop_generating(dev);
 		tvd_clk_close(dev);		
 	}
 	return ret;
@@ -1597,7 +1691,7 @@ static struct platform_driver tvd_driver = {
 #define AW_IRQ_GIC_START        32
 #define AW_IRQ_TVD       	(AW_IRQ_GIC_START + 61)    /* TVD   */
 
-static struct resource tvd_resource[2] = {
+static struct resource tvd_resource[3] = {
 	[0] = {
 		.start	= TVD_REGS_BASE,
 		.end	= (TVD_REGS_BASE + TVD_REG_SIZE - 1),
@@ -1607,6 +1701,12 @@ static struct resource tvd_resource[2] = {
 		.start	= AW_IRQ_TVD,
 		.end	= AW_IRQ_TVD,
 		.flags	= IORESOURCE_IRQ,
+	},
+	[2] = { /* dedicated DMA pool for vb2 buffers, carved out by the kernel */
+		.name	= "tvd-dma-pool",
+		.start	= SW_TVD_MEM_BASE,
+		.end	= (SW_TVD_MEM_BASE + SW_TVD_MEM_SIZE - 1),
+		.flags	= IORESOURCE_MEM,
 	},
 };
 
