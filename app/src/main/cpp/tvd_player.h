@@ -74,16 +74,18 @@ private:
     bool mMockMode = false;
 
     std::vector<V4l2Buffer> mBuffers;
-    std::vector<uint8_t> mFrame;
+
+    // Triple-buffering: захват пишет в один из 3 буферов, рендер читает из другого.
+    // Атомарный индекс готового кадра исключает гонки без мьютекса на копирование.
+    static constexpr int kNumBuffers = 3;
+    std::vector<std::vector<uint8_t>> mFrameBuffers;
+    std::atomic<int> mWriteIdx{0};
+    std::atomic<int> mReadyIdx{-1};  // индекс готового кадра, -1 = нет
+    std::atomic<bool> mFrameConsumed{true};  // рендер забрал кадр
 
     std::atomic<bool> mRunning{false};
     std::thread mWorkerThread;  // поток V4L2 захвата
     std::thread mRenderThread;  // поток OpenGL рендеринга
-
-    std::mutex mFrameMutex;
-    std::condition_variable mFrameCond;
-    std::vector<uint8_t> mLatestFrame;
-    bool mNewFrameAvailable = false;
 
     // EGL & GL (только рабочий поток рендеринга)
     EGLDisplay mEglDisplay = EGL_NO_DISPLAY;
@@ -108,6 +110,8 @@ private:
     int mTexWidth = 0;
     int mTexHeight = 0;
     uint32_t mTexFormat = 0;
+    EGLint mCachedSurfaceW = -1;
+    EGLint mCachedSurfaceH = -1;
 
     GLint mLocPosNV12 = -1;
     GLint mLocTexCoordNV12 = -1;

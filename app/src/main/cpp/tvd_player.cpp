@@ -335,7 +335,12 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
         }
     }
 
-    mFrame.resize(frameSize);
+    // Triple-buffering: 3 кадра для захвата
+    mFrameBuffers.resize(kNumBuffers);
+    const size_t frameSize = isNv16 ? ((size_t)mWidth * mHeight * 2) : ((size_t)mWidth * mHeight * 3 / 2);
+    for (auto& buf : mFrameBuffers) {
+        buf.resize(frameSize);
+    }
 
     enum v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (xioctl(mFd, VIDIOC_STREAMON, &type) < 0) {
@@ -517,6 +522,9 @@ bool TvdPlayer::initEgl(ANativeWindow* window) {
 
     eglSwapInterval(mEglDisplay, 1);
 
+    mCachedSurfaceW = -1;
+    mCachedSurfaceH = -1;
+
     return initGl();
 }
 
@@ -543,6 +551,8 @@ void TvdPlayer::closeEgl() {
     mTextureY = mTextureUV = mProgramNV12 = mProgramNV16 = 0;
     mTexWidth = mTexHeight = 0;
     mTexFormat = 0;
+    mCachedSurfaceW = -1;
+    mCachedSurfaceH = -1;
 }
 
 void TvdPlayer::renderFrame(const uint8_t* data, int width, int height) {
@@ -557,10 +567,15 @@ void TvdPlayer::renderFrame(const uint8_t* data, int width, int height) {
 void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
     if (!mProgramNV12) return;
 
-    EGLint sw = 0, sh = 0;
-    eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
-    eglQuerySurface(mEglDisplay, mEglSurface, EGL_HEIGHT, &sh);
-    if (sw <= 0 || sh <= 0) return;
+    EGLint sw = mCachedSurfaceW;
+    EGLint sh = mCachedSurfaceH;
+    if (sw <= 0 || sh <= 0) {
+        eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
+        eglQuerySurface(mEglDisplay, mEglSurface, EGL_HEIGHT, &sh);
+        if (sw <= 0 || sh <= 0) return;
+        mCachedSurfaceW = sw;
+        mCachedSurfaceH = sh;
+    }
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -622,10 +637,15 @@ void TvdPlayer::renderFrameNV12(const uint8_t* data, int width, int height) {
 void TvdPlayer::renderFrameNV16(const uint8_t* data, int width, int height) {
     if (!mProgramNV16) return;
 
-    EGLint sw = 0, sh = 0;
-    eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
-    eglQuerySurface(mEglDisplay, mEglSurface, EGL_HEIGHT, &sh);
-    if (sw <= 0 || sh <= 0) return;
+    EGLint sw = mCachedSurfaceW;
+    EGLint sh = mCachedSurfaceH;
+    if (sw <= 0 || sh <= 0) {
+        eglQuerySurface(mEglDisplay, mEglSurface, EGL_WIDTH, &sw);
+        eglQuerySurface(mEglDisplay, mEglSurface, EGL_HEIGHT, &sh);
+        if (sw <= 0 || sh <= 0) return;
+        mCachedSurfaceW = sw;
+        mCachedSurfaceH = sh;
+    }
 
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -740,12 +760,13 @@ void TvdPlayer::captureLoop() {
         int frameIdx = 0;
         while (mRunning.load()) {
             generateTestPattern(testBuf.data(), mWidth, mHeight, frameIdx++);
-            {
-                std::lock_guard<std::mutex> lock(mFrameMutex);
-                mLatestFrame = testBuf;
-                mNewFrameAvailable = true;
+            int wIdx = mWriteIdx.load(std::memory_order_relaxed);
+            if (mFrameConsumed.load(std::memory_order_acquire)) {
+                std::memcpy(mFrameBuffers[wIdx].data(), testBuf.data(), testSize);
+                mReadyIdx.store(wIdx, std::memory_order_release);
+                mFrameConsumed.store(false, std::memory_order_release);
+                mWriteIdx.store((wIdx + 1) % kNumBuffers, std::memory_order_relaxed);
             }
-            mFrameCond.notify_one();
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
         }
         LOGI("Worker capture loop stopped (MockMode)");
@@ -786,16 +807,34 @@ void TvdPlayer::captureLoop() {
             continue;
         }
 
-        const size_t frameSize = mFrame.size();
+        const size_t frameSize = mFrameBuffers[0].size();
         if (buf.index < mBuffers.size() && mBuffers[buf.index].start != nullptr
                 && mBuffers[buf.index].length >= frameSize) {
-            {
-                std::lock_guard<std::mutex> lock(mFrameMutex);
-                mLatestFrame.assign((const uint8_t*)mBuffers[buf.index].start,
-                                    (const uint8_t*)mBuffers[buf.index].start + frameSize);
-                mNewFrameAvailable = true;
+            // Пишем в текущий write-буфер, затем атомарно помечаем его готовым.
+            int wIdx = mWriteIdx.load(std::memory_order_relaxed);
+            // Ждём, пока рендер заберёт предыдущий кадр (если он ещё не забран)
+            if (!mFrameConsumed.load(std::memory_order_acquire)) {
+                // Рендер ещё не забрал — пропускаем этот кадр
+                if (xioctl(mFd, VIDIOC_QBUF, &buf) < 0) {
+                    LOGE("VIDIOC_QBUF failed: %s", strerror(errno));
+                }
+                continue;
             }
-            mFrameCond.notify_one();
+            // Не пишем в буфер, который рендер сейчас читает
+            int rIdx = mReadyIdx.load(std::memory_order_acquire);
+            if (rIdx == wIdx) {
+                // Рендер читает этот буфер — ждём следующего
+                if (xioctl(mFd, VIDIOC_QBUF, &buf) < 0) {
+                    LOGE("VIDIOC_QBUF failed: %s", strerror(errno));
+                }
+                continue;
+            }
+            std::memcpy(mFrameBuffers[wIdx].data(),
+                       mBuffers[buf.index].start,
+                       frameSize);
+            mReadyIdx.store(wIdx, std::memory_order_release);
+            mFrameConsumed.store(false, std::memory_order_release);
+            mWriteIdx.store((wIdx + 1) % kNumBuffers, std::memory_order_relaxed);
         }
 
         if (xioctl(mFd, VIDIOC_QBUF, &buf) < 0) {
@@ -816,24 +855,23 @@ void TvdPlayer::renderLoop(std::promise<bool> eglReady) {
 
     LOGI("Render loop thread started");
 
-    std::vector<uint8_t> localFrame;
-
     while (mRunning.load()) {
-        {
-            std::unique_lock<std::mutex> lock(mFrameMutex);
-            mFrameCond.wait_for(lock, std::chrono::milliseconds(30), [this] {
-                return mNewFrameAvailable || !mRunning.load();
-            });
-            if (!mRunning.load()) break;
-            if (!mNewFrameAvailable) continue;
-
-            localFrame = mLatestFrame;
-            mNewFrameAvailable = false;
+        // Ждём готового кадра через атомарный флаг (без мьютекса на данные)
+        int rIdx = -1;
+        for (int i = 0; i < 30; ++i) { // ~30ms макс ожидание
+            rIdx = mReadyIdx.load(std::memory_order_acquire);
+            if (rIdx >= 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
+        if (!mRunning.load()) break;
+        if (rIdx < 0) continue;
 
-        if (!localFrame.empty()) {
-            renderFrame(localFrame.data(), mWidth, mHeight);
-        }
+        const auto& frame = mFrameBuffers[rIdx];
+        renderFrame(frame.data(), mWidth, mHeight);
+
+        // Помечаем кадр как обработанный (можно переиспользовать)
+        mReadyIdx.store(-1, std::memory_order_release);
+        mFrameConsumed.store(true, std::memory_order_release);
     }
 
     closeEgl();
@@ -850,7 +888,6 @@ bool TvdPlayer::startWorker() {
     if (!ready.get()) {
         LOGE("EGL init in render thread failed");
         mRunning.store(false);
-        mFrameCond.notify_all();
         if (mRenderThread.joinable()) mRenderThread.join();
         return false;
     }
@@ -861,7 +898,6 @@ bool TvdPlayer::startWorker() {
 
 void TvdPlayer::stopWorker() {
     mRunning.store(false);
-    mFrameCond.notify_all();
     if (mWorkerThread.joinable()) {
         mWorkerThread.join();
     }

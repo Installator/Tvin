@@ -117,6 +117,8 @@ class PerfMonitor(
     }
 
     private fun readGpuUsage(): Int {
+        // Mali-400 на Allwinner A20 (kernel 3.4.x, utgard): только aw_mali_use/mali_use
+        // возвращает загрузку GPU в процентах. Никаких devfreq-узлов на этом стеке нет.
         if (!gpuPathSearched) {
             gpuPathSearched = true
             for (path in GPU_SYSFS_PATHS) {
@@ -131,42 +133,25 @@ class PerfMonitor(
         val path = activeGpuPath ?: return -1
         return try {
             val content = File(path).readText().trim()
-            parseGpuValue(content)
+            // aw_mali_use/mali_use отдаёт целое число 0..100
+            content.toIntOrNull()?.coerceIn(0, 100) ?: -1
         } catch (_: Throwable) {
             -1
         }
     }
 
-    private fun parseGpuValue(content: String): Int {
-        if (content.isBlank()) return -1
-
-        val slashMatch = Regex("(\\d+)\\s*/\\s*255").find(content)
-        if (slashMatch != null) {
-            val num = slashMatch.groupValues[1].toIntOrNull() ?: 0
-            return (num * 100 / 255).coerceIn(0, 100)
-        }
-
-        val numMatch = Regex("(\\d+)").find(content)
-        if (numMatch != null) {
-            val val1 = numMatch.groupValues[1].toIntOrNull() ?: return -1
-            if (val1 in 0..100) return val1
-            if (val1 in 101..255) return (val1 * 100 / 255).coerceIn(0, 100)
-        }
-        return -1
-    }
-
     companion object {
         private val GPU_SYSFS_PATHS = arrayOf(
+            // Allwinner A20 / Mali-400 (kernel 3.4.x utgard) — реальный рабочий путь
+            "/sys/devices/platform/mali-utgard.0/aw_mali_use/mali_use",
+            // Fallback для других sunxi-платформ на том же utgard-драйвере
+            "/sys/devices/platform/mali-utgard.0/aw_mali_use/mali_load",
+            // Старые пути на случай других ядер/устройств
             "/sys/class/mali/mali_utilization/utilization",
             "/sys/module/mali/parameters/mali_gpu_utilization",
             "/sys/devices/platform/mali.0/utilization",
             "/sys/devices/platform/mali/utilization",
             "/sys/devices/platform/sunxi-mali/utilization",
-            "/sys/devices/virtual/mali/mali/utilization",
-            "/sys/class/misc/mali0/device/utilization",
-            "/sys/kernel/debug/mali/utilization",
-            "/sys/devices/platform/1c40000.gpu/devfreq/1c40000.gpu/load",
-            "/sys/class/devfreq/1c40000.gpu/load",
             "/sys/class/devfreq/mali/load"
         )
     }
