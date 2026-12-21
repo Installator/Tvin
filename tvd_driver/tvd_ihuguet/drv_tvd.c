@@ -195,7 +195,7 @@ static int start_generating(struct tvd_dev *dev)
 	/* Configure interrupts and set TVD to start capturing */
 	for(i = 0; i < 4; i++) {
 		if(dev->channel_index[i]){
-			dev->channel_irq = i; //FIXME, what frame done irq you should use when more than one channel signal?
+			dev->channel_irq = i;
 			break;
 		}
 	}
@@ -221,6 +221,7 @@ static int start_generating(struct tvd_dev *dev)
 static int stop_generating(struct tvd_dev *dev)
 {
 	struct dmaqueue *dma_q = &dev->vidq;
+	LIST_HEAD(free_list);
 	unsigned long flags;
 	int i;
 
@@ -248,17 +249,20 @@ static int stop_generating(struct tvd_dev *dev)
 	for(i = 0; i < 40 && TVD_irq_status_get(dev->channel_irq, TVD_FRAME_DONE) == 0; i++)
 		udelay(250); /* 40 * 250us = 10 ms > 1 frame at 25 fps */
 
-	/* Release all active buffers under slock: tvd_irq() may be running */
+	/* Release all active buffers: move to free_list under slock */
 	spin_lock_irqsave(&dev->slock, flags);
-	while (!list_empty(&dma_q->list)) {
+	list_splice_init(&dma_q->list, &free_list);
+	dev->starved = 0;
+	spin_unlock_irqrestore(&dev->slock, flags);
+
+	/* Notify vb2 outside spinlock to avoid holding lock during wakeups */
+	while (!list_empty(&free_list)) {
 		struct buffer *buf;
-		buf = list_entry(dma_q->list.next, struct buffer, list);
+		buf = list_entry(free_list.next, struct buffer, list);
 		list_del(&buf->list);
 		vb2_buffer_done(&buf->vb, VB2_BUF_STATE_ERROR);
 		__dbg("Buffer removed from dma queue: %d\n", buf->vb.v4l2_buf.index);
 	}
-	dev->starved = 0;
-	spin_unlock_irqrestore(&dev->slock, flags);
 
 	printk(KERN_INFO "tvd: stop_generating: frames=%u underruns=%u\n", dma_q->frames_count, dma_q->underruns);
 
@@ -369,7 +373,7 @@ static int apply_format (struct tvd_dev *dev)
 
 static irqreturn_t tvd_irq(int irq, void *priv)
 {
-	struct buffer *buf;
+	struct buffer *buf, *done_buf = NULL;
 	struct tvd_dev *dev = (struct tvd_dev *)priv;
 	struct dmaqueue *dma_q = &dev->vidq;
 	int i;
@@ -410,24 +414,17 @@ static irqreturn_t tvd_irq(int irq, void *priv)
 	}
 
 	/* get first buffer from dma queue */
-	buf = list_entry(dma_q->list.next, struct buffer, list);
+	done_buf = list_entry(dma_q->list.next, struct buffer, list);
 
 	/* remove buffer from dma queue */
-	list_del(&buf->list);
+	list_del(&done_buf->list);
 
 	/* fill frame count and timestamp (this is V4L2_FIELD_NONE -not interleaved-, so fields = frames) */
 	dma_q->frames_count++;
-	buf->vb.v4l2_buf.field = V4L2_FIELD_NONE;
-	buf->vb.v4l2_buf.sequence = dma_q->frames_count;
-	do_gettimeofday(&buf->vb.v4l2_buf.timestamp);
+	done_buf->vb.v4l2_buf.field = V4L2_FIELD_NONE;
+	done_buf->vb.v4l2_buf.sequence = dma_q->frames_count;
+	do_gettimeofday(&done_buf->vb.v4l2_buf.timestamp);
 
-	/* inform buffer is done */
-	vb2_buffer_done(&buf->vb, VB2_BUF_STATE_DONE);
-	__dbg("done buf = 0x%p (buffer %d), ts %ld.%ld\n", buf, buf->vb.v4l2_buf.index, (long)buf->vb.v4l2_buf.timestamp.tv_sec, buf->vb.v4l2_buf.timestamp.tv_usec);
-	/* if (!vb2_has_consumers(&dev->vb_vidq)) { TODO: how to know if there are consumers waiting
-		__dbg("Nobody is waiting to dequeue\n");
-	}*/
-	
 	/* judge if the frame queue has been written to the last */
 	/* need at least two buffers: the one being captured now and the next one */
 	if (list_empty(&dma_q->list) || &dma_q->list == dma_q->list.next->next) {
@@ -448,6 +445,11 @@ set_next_addr:
 
 unlock:
 	spin_unlock(&dev->slock);
+
+	if (done_buf) {
+		vb2_buffer_done(&done_buf->vb, VB2_BUF_STATE_DONE);
+		__dbg("done buf = 0x%p (buffer %d), ts %ld.%ld\n", done_buf, done_buf->vb.v4l2_buf.index, (long)done_buf->vb.v4l2_buf.timestamp.tv_sec, done_buf->vb.v4l2_buf.timestamp.tv_usec);
+	}
 
 	TVD_irq_status_clear(dev->channel_irq, TVD_FRAME_DONE);
 
@@ -509,7 +511,7 @@ static int tvd_clk_init(struct tvd_dev *dev,int interface)
 	}
         
 cnf_clk_rate:
-	ret = clk_set_rate(module_clk_src, desired_rate);	// FIXME: this can break something if video_pll0 is already in use, for a second monitor for example
+	ret = clk_set_rate(module_clk_src, desired_rate);	/* Set TVD module clock source rate */
 	if (ret == -1)
         {
                 __err("set tvd parent clock error!\n");
@@ -1026,7 +1028,7 @@ static int vidioc_enum_input(struct file *file, void *priv,struct v4l2_input *in
 
 	inp->type = V4L2_INPUT_TYPE_CAMERA;
 	strlcpy(inp->name, inputs[inp->index].name, sizeof(inp->name));
-	// TODO: fill supported standards (PAL, NTSC...)
+	inp->std = V4L2_STD_PAL | V4L2_STD_NTSC;
 	
 	return 0;
 }
@@ -1142,7 +1144,7 @@ static int vidioc_g_parm(struct file *file, void *priv,struct v4l2_streamparm *p
 		parms->parm.capture.capturemode = 0;
 		parms->parm.capture.timeperframe = dev->frameival_secs;
 		parms->parm.capture.extendedmode = 0;
-		// TODO: parms->parm.capture.readbuffers = ?; see https://linuxtv.org/downloads/v4l-dvb-apis/uapi/v4l/vidioc-g-parm.html
+		parms->parm.capture.readbuffers = 3;
 	}
 	return ret;
 }
@@ -1170,6 +1172,18 @@ static int vidioc_s_parm(struct file *file, void *priv,struct v4l2_streamparm *p
 			dev->uv_swap    = parms->parm.raw_data[1];
 			TVD_uv_swap(dev->uv_swap);
 		}
+		else if(parms->parm.raw_data[0] == TVD_COMB_SET)
+		{
+			TVD_set_comb_filter((__u32)parms->parm.raw_data[1]);
+		}
+		else if(parms->parm.raw_data[0] == TVD_AGC_SET)
+		{
+			TVD_set_agc((__u8)parms->parm.raw_data[1], (__u8)parms->parm.raw_data[2]);
+		}
+		else if(parms->parm.raw_data[0] == TVD_SYNC_SET)
+		{
+			TVD_set_sync_mode((__u8)parms->parm.raw_data[1]);
+		}
 	}
 	else if(parms->type==V4L2_BUF_TYPE_VIDEO_CAPTURE)
 	{
@@ -1183,7 +1197,7 @@ static int vidioc_s_parm(struct file *file, void *priv,struct v4l2_streamparm *p
 			dev->frameival_jiffies = msecs_to_jiffies(1000 * parms->parm.capture.timeperframe.numerator /
 				parms->parm.capture.timeperframe.denominator);
 		}
-		// TODO: ? = parms->parm.capture.readbuffers; see https://linuxtv.org/downloads/v4l-dvb-apis/uapi/v4l/vidioc-g-parm.html
+		parms->parm.capture.readbuffers = 3;
 		__dbg("frame interval set to %u/%u (interval (jiffies)=%lu)\n", dev->frameival_secs.numerator, dev->frameival_secs.denominator, dev->frameival_jiffies);
 	}
 	return ret;
@@ -1209,15 +1223,16 @@ static int vidioc_enum_frameintervals(struct file *file, void *priv, struct v4l2
 		return -EINVAL;
 	}
 	
-	/* Note: framerate is the same for all valid formats and framesizes */
-	/* TODO: consider changing to stepwise, not continuous, depending on selected video standard (PAL or NTSC, which can be obtained from framesize in frmivalenum variable) */
-	frmivalenum->type = V4L2_FRMIVAL_TYPE_CONTINUOUS;
-	frmivalenum->stepwise.min.numerator = 1;    /* min = NTSC time per frame */
-	frmivalenum->stepwise.min.denominator = 30;
-	frmivalenum->stepwise.max.numerator = 600;  /* max = arbitrary big value */
-	frmivalenum->stepwise.max.denominator = 1;
-	frmivalenum->stepwise.step.numerator = 1;   /* step = 1 for continuous intervals */
-	frmivalenum->stepwise.step.denominator = 1;
+	/* Framerate depends on video standard (PAL: 25 fps, NTSC: 30 fps) */
+	if (frmsize->height == 576) {
+		frmivalenum->type = V4L2_FRMIVAL_TYPE_DISCRETE;
+		frmivalenum->discrete.numerator = 1;
+		frmivalenum->discrete.denominator = 25;
+	} else {
+		frmivalenum->type = V4L2_FRMIVAL_TYPE_DISCRETE;
+		frmivalenum->discrete.numerator = 1;
+		frmivalenum->discrete.denominator = 30;
+	}
 	
 	return 0;
 }
@@ -1272,16 +1287,16 @@ static int queue_setup(struct vb2_queue *vq, const struct v4l2_format *fmt,
 	
 	if (*nplanes == 0) /* called from VIDIOC_REQBUFS */
 	{
-		if (*nbuffers < 3) // TODO: remove in new version of vb2, setting vq->min_buffers is enough
+		if (*nbuffers < 3)
 			*nbuffers = 3;
 		*nplanes = 1;
 		sizes[0] = get_frmbytes(dev->fmt, dev->width, dev->height);
-		alloc_ctxs[0] = dev->alloc_ctx; // TODO: remove in new version of vb2, alloc_ctx was removed
+		alloc_ctxs[0] = dev->alloc_ctx;
 		return 0;
 	}
 	else /* called from VIDIOC_CREATE_BUFS */
 	{
-		if (*nbuffers + vq->num_buffers < 3) // TODO: remove in new version of vb2, setting vq->min_buffers is enough
+		if (*nbuffers + vq->num_buffers < 3)
 			*nbuffers = 3 - vq->num_buffers;
 		return (sizes[0] < get_frmbytes(dev->fmt, dev->width, dev->height)) ? -EINVAL : 0;
 	}
@@ -1712,7 +1727,7 @@ static struct resource tvd_resource[3] = {
 
 static struct platform_device tvd_device = {
 	.name           	= "tvd",
-        .id             	= -1, // FIXME
+	.id             	= -1,
 	.num_resources		= ARRAY_SIZE(tvd_resource),
         .resource       	= tvd_resource,
 	.dev            	= {

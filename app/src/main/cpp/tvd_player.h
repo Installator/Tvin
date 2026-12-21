@@ -37,6 +37,9 @@ public:
     bool setUvSwap(bool swap);
     bool setDeinterlace(bool enabled);
     bool setCropTop(float cropPercent);
+    bool setCombFilter(int mode);
+    bool setAgc(bool enabled, bool colorKiller);
+    bool setSyncMode(int mode);
     bool isMockMode() const { return mMockMode; }
 
     bool startRecordingAvi(const char* filepath);

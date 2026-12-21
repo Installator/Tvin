@@ -227,6 +227,87 @@
                     android:text="Обрезать VBI (5%)"
                     android:textColor="#FFFFFF" />
             </LinearLayout>
+
+            <!-- Fifth Row: Hardware DSP Filters (Comb / Notch) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Фильтр Y/C:"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgCombFilter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rbComb3D"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="3D Comb"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbComb2D"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="2D Comb"
+                        android:textColor="#FFFFFF" />
+
+                    <RadioButton
+                        android:id="@+id/rbCombNotch"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Notch Filter"
+                        android:textColor="#FFFFFF" />
+                </RadioGroup>
+            </LinearLayout>
+
+            <!-- Sixth Row: AGC, Color Killer & Sync Slicer -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <CheckBox
+                    android:id="@+id/cbAgc"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="АВУ (AGC)"
+                    android:textColor="#FFFFFF" />
+
+                <CheckBox
+                    android:id="@+id/cbColorKiller"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:checked="true"
+                    android:text="Color Killer"
+                    android:textColor="#FFFFFF" />
+
+                <CheckBox
+                    android:id="@+id/cbFastSync"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:checked="false"
+                    android:text="Fast Sync (VCR/FPV)"
+                    android:textColor="#FFFFFF" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Strip with arrow (Toggle handle) at top center -->
@@ -271,7 +352,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:text="CPU0 (A7):   0%"
+            android:text="CPU0:   0%"
             android:textColor="#00FF00"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -282,7 +363,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:fontFamily="monospace"
-            android:text="CPU1 (A7):   0%"
+            android:text="CPU1:   0%"
             android:textColor="#00FF00"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -293,8 +374,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
             android:fontFamily="monospace"
-            android:text="GPU (A20):   0%"
-            android:textColor="#00E5FF"
+            android:text="GPU:    0%"
+            android:textColor="#00FF00"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>

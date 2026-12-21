@@ -115,3 +115,30 @@ Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeStopRecordingAvi(JNIEnv *env, jobjec
         gPlayer->stopRecordingAvi();
     }
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetCombFilter(JNIEnv *env, jobject thiz, jint mode) {
+    std::lock_guard<std::mutex> lock(gJniMutex);
+    if (gPlayer) {
+        return gPlayer->setCombFilter((int)mode) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetAgc(JNIEnv *env, jobject thiz, jboolean enabled, jboolean color_killer) {
+    std::lock_guard<std::mutex> lock(gJniMutex);
+    if (gPlayer) {
+        return gPlayer->setAgc((bool)enabled, (bool)color_killer) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetSyncMode(JNIEnv *env, jobject thiz, jint mode) {
+    std::lock_guard<std::mutex> lock(gJniMutex);
+    if (gPlayer) {
+        return gPlayer->setSyncMode((int)mode) ? JNI_TRUE : JNI_FALSE;
+    }
+    return JNI_TRUE;
+}

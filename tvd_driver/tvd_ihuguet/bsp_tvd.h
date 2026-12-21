@@ -60,5 +60,8 @@ void  TVD_config(__u32 interface, __u32 system);
 __u32 TVD_get_status(__u32 id);
 void  TVD_set_color(__u32 id,__u32 luma,__u32 contrast,__u32 saturation,__u32 hue);
 void  TVD_uv_swap(__u8 uv_swap);
+void  TVD_set_comb_filter(__u32 mode);
+void  TVD_set_agc(__u8 agc_enable, __u8 color_killer);
+void  TVD_set_sync_mode(__u8 fast_sync);
 
 #endif

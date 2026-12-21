@@ -2,6 +2,7 @@ package com.vedmid.sunxi_tvin
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -13,6 +14,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.widget.doAfterTextChanged
 import com.vedmid.sunxi_tvin.databinding.ActivityMainBinding
 import java.io.File
 import java.io.FileNotFoundException
@@ -34,6 +36,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     companion object {
         private const val REQUEST_STORAGE_PERMISSION = 1001
+        private const val PREFS_NAME = "tvin_settings"
+        private const val KEY_DEVICE_PATH = "device_path"
+        private const val KEY_CHANNEL = "channel"
+        private const val KEY_FORMAT = "format"
+        private const val KEY_UV_SWAP = "uv_swap"
+        private const val KEY_DEINTERLACE = "deinterlace"
+        private const val KEY_CROP_TOP = "crop_top"
+        private const val KEY_COMB_FILTER = "comb_filter"
+        private const val KEY_AGC = "agc"
+        private const val KEY_COLOR_KILLER = "color_killer"
+        private const val KEY_FAST_SYNC = "fast_sync"
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -50,6 +63,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        loadSettings()
 
         binding.surfaceView.holder.addCallback(this)
 
@@ -81,6 +96,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             togglePanel()
         }
 
+        binding.etDevicePath.doAfterTextChanged {
+            saveSettings()
+        }
+
         binding.rgChannels.setOnCheckedChangeListener { _, checkedId ->
             currentChannel = when (checkedId) {
                 R.id.rbCh0 -> 0
@@ -89,6 +108,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 R.id.rbCh3 -> 3
                 else -> 0
             }
+            saveSettings()
             hasAutoCollapsedSignal = false
             if (isStreaming) {
                 try {
@@ -108,6 +128,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 R.id.rbNv16 -> TvdPlayer.FMT_NV16
                 else -> TvdPlayer.FMT_NV12
             }
+            saveSettings()
             if (isStreaming) {
                 try {
                     if (!TvdPlayer.setPixelFormat(currentFormat)) {
@@ -122,6 +143,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         binding.cbUvSwap.setOnCheckedChangeListener { _, isChecked ->
             isUvSwap = isChecked
+            saveSettings()
             if (isStreaming) {
                 try {
                     TvdPlayer.setUvSwap(isUvSwap)
@@ -132,26 +154,169 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         binding.cbDeinterlace.setOnCheckedChangeListener { _, isChecked ->
-            try {
-                TvdPlayer.setDeinterlace(isChecked)
-            } catch (e: Throwable) {
-                Toast.makeText(this, "Ошибка переключения деинтерлейсинга:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    TvdPlayer.setDeinterlace(isChecked)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка переключения деинтерлейсинга:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
             }
         }
 
         binding.cbCropTop.setOnCheckedChangeListener { _, isChecked ->
-            try {
-                TvdPlayer.setCropTop(if (isChecked) 0.05f else 0.0f)
-            } catch (e: Throwable) {
-                Toast.makeText(this, "Ошибка настройки обрезки VBI:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    TvdPlayer.setCropTop(if (isChecked) 0.05f else 0.0f)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка настройки обрезки VBI:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        binding.rgCombFilter.setOnCheckedChangeListener { _, checkedId ->
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    val mode = when (checkedId) {
+                        R.id.rbComb2D -> TvdPlayer.COMB_2D
+                        R.id.rbCombNotch -> TvdPlayer.COMB_NOTCH
+                        else -> TvdPlayer.COMB_3D
+                    }
+                    TvdPlayer.setCombFilter(mode)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка переключения фильтра Y/C:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        binding.cbAgc.setOnCheckedChangeListener { _, _ ->
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    TvdPlayer.setAgc(binding.cbAgc.isChecked, binding.cbColorKiller.isChecked)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка переключения АВУ:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        binding.cbColorKiller.setOnCheckedChangeListener { _, _ ->
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    TvdPlayer.setAgc(binding.cbAgc.isChecked, binding.cbColorKiller.isChecked)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка переключения Color Killer:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        binding.cbFastSync.setOnCheckedChangeListener { _, isChecked ->
+            saveSettings()
+            if (isStreaming) {
+                try {
+                    TvdPlayer.setSyncMode(if (isChecked) TvdPlayer.SYNC_FAST_VCR else TvdPlayer.SYNC_NORMAL)
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка переключения режима синхронизации:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
+                }
             }
         }
 
         perfMonitor = PerfMonitor { cpu0, cpu1, gpu ->
-            binding.tvPerfCpu0.text = String.format(Locale.US, "CPU0 (A7): %3d%%", cpu0)
-            binding.tvPerfCpu1.text = String.format(Locale.US, "CPU1 (A7): %3d%%", cpu1)
-            binding.tvPerfGpu.text  = String.format(Locale.US, "GPU (A20):  %3d%%", gpu)
+            binding.tvPerfCpu0.text = String.format(Locale.US, "CPU0: %3d%%", cpu0)
+            binding.tvPerfCpu0.setTextColor(getPerfColor(cpu0))
+
+            binding.tvPerfCpu1.text = String.format(Locale.US, "CPU1: %3d%%", cpu1)
+            binding.tvPerfCpu1.setTextColor(getPerfColor(cpu1))
+
+            binding.tvPerfGpu.text  = String.format(Locale.US, "GPU:  %3d%%", gpu)
+            binding.tvPerfGpu.setTextColor(getPerfColor(gpu))
         }
+    }
+
+    private fun loadSettings() {
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+
+        val savedDevicePath = prefs.getString(KEY_DEVICE_PATH, "/dev/video1") ?: "/dev/video1"
+        currentChannel = prefs.getInt(KEY_CHANNEL, 0)
+        currentFormat = prefs.getInt(KEY_FORMAT, TvdPlayer.FMT_NV12)
+        isUvSwap = prefs.getBoolean(KEY_UV_SWAP, true)
+        val isDeinterlace = prefs.getBoolean(KEY_DEINTERLACE, true)
+        val isCropTop = prefs.getBoolean(KEY_CROP_TOP, true)
+        val combMode = prefs.getInt(KEY_COMB_FILTER, TvdPlayer.COMB_3D)
+        val isAgc = prefs.getBoolean(KEY_AGC, true)
+        val isColorKiller = prefs.getBoolean(KEY_COLOR_KILLER, true)
+        val isFastSync = prefs.getBoolean(KEY_FAST_SYNC, false)
+
+        binding.etDevicePath.setText(savedDevicePath)
+
+        val channelRbId = when (currentChannel) {
+            0 -> R.id.rbCh0
+            1 -> R.id.rbCh1
+            2 -> R.id.rbCh2
+            3 -> R.id.rbCh3
+            else -> R.id.rbCh0
+        }
+        binding.rgChannels.check(channelRbId)
+
+        val formatRbId = when (currentFormat) {
+            TvdPlayer.FMT_NV16 -> R.id.rbNv16
+            else -> R.id.rbNv12
+        }
+        binding.rgFormat.check(formatRbId)
+
+        binding.cbUvSwap.isChecked = isUvSwap
+        binding.cbDeinterlace.isChecked = isDeinterlace
+        binding.cbCropTop.isChecked = isCropTop
+
+        val combRbId = when (combMode) {
+            TvdPlayer.COMB_2D -> R.id.rbComb2D
+            TvdPlayer.COMB_NOTCH -> R.id.rbCombNotch
+            else -> R.id.rbComb3D
+        }
+        binding.rgCombFilter.check(combRbId)
+        binding.cbAgc.isChecked = isAgc
+        binding.cbColorKiller.isChecked = isColorKiller
+        binding.cbFastSync.isChecked = isFastSync
+    }
+
+    private fun saveSettings() {
+        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
+        val combMode = when (binding.rgCombFilter.checkedRadioButtonId) {
+            R.id.rbComb2D -> TvdPlayer.COMB_2D
+            R.id.rbCombNotch -> TvdPlayer.COMB_NOTCH
+            else -> TvdPlayer.COMB_3D
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putString(KEY_DEVICE_PATH, devPath)
+            .putInt(KEY_CHANNEL, currentChannel)
+            .putInt(KEY_FORMAT, currentFormat)
+            .putBoolean(KEY_UV_SWAP, isUvSwap)
+            .putBoolean(KEY_DEINTERLACE, binding.cbDeinterlace.isChecked)
+            .putBoolean(KEY_CROP_TOP, binding.cbCropTop.isChecked)
+            .putInt(KEY_COMB_FILTER, combMode)
+            .putBoolean(KEY_AGC, binding.cbAgc.isChecked)
+            .putBoolean(KEY_COLOR_KILLER, binding.cbColorKiller.isChecked)
+            .putBoolean(KEY_FAST_SYNC, binding.cbFastSync.isChecked)
+            .apply()
+    }
+
+    private fun getPerfColor(percent: Int): Int {
+        val p = percent.coerceIn(0, 100)
+        val red: Int
+        val green: Int
+        if (p <= 50) {
+            val f = p / 50.0f
+            red = (255 * f).toInt()
+            green = 255
+        } else {
+            val f = (p - 50) / 50.0f
+            red = 255
+            green = (255 * (1.0f - f)).toInt()
+        }
+        return Color.rgb(red, green, 0)
     }
 
     private fun checkDeviceAccess(devPath: String) {
@@ -183,7 +348,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             if (success) {
                 TvdPlayer.setDeinterlace(binding.cbDeinterlace.isChecked)
                 TvdPlayer.setCropTop(if (binding.cbCropTop.isChecked) 0.05f else 0.0f)
-                isStreaming = true
+                val combMode = when (binding.rgCombFilter.checkedRadioButtonId) {
+                    R.id.rbComb2D -> TvdPlayer.COMB_2D
+                    R.id.rbCombNotch -> TvdPlayer.COMB_NOTCH
+                    else -> TvdPlayer.COMB_3D
+                }
+                TvdPlayer.setCombFilter(combMode)
+                TvdPlayer.setAgc(binding.cbAgc.isChecked, binding.cbColorKiller.isChecked)
+                TvdPlayer.setSyncMode(if (binding.cbFastSync.isChecked) TvdPlayer.SYNC_FAST_VCR else TvdPlayer.SYNC_NORMAL)
                 isStreaming = true
                 binding.btnStartStop.text = "Стоп"
                 handler.post(statusRunnable)
@@ -443,6 +615,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onPause() {
         super.onPause()
         perfMonitor.stop()
+        saveSettings()
     }
 
     override fun onDestroy() {

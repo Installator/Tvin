@@ -310,3 +310,47 @@ void TVD_uv_swap(__u8 uv_swap)
                 REG_WR32(addr_base + 0x0014, reg_val);
         }
 }
+
+void TVD_set_comb_filter(__u32 mode)
+{
+	__u32 reg_val = REG_RD32(addr_base + 0x0008);
+	reg_val &= ~(0x30);
+	if (mode == 1) {
+		reg_val |= (1 << 4); /* 2D Comb */
+	} else if (mode == 2) {
+		reg_val |= (2 << 4); /* Notch Filter */
+	}
+	REG_WR32(addr_base + 0x0008, reg_val);
+}
+
+void TVD_set_agc(__u8 agc_enable, __u8 color_killer)
+{
+	__u32 reg_val = REG_RD32(addr_base + 0x0070);
+	if (agc_enable) {
+		reg_val |= (1 << 0);
+	} else {
+		reg_val &= ~(1 << 0);
+	}
+	REG_WR32(addr_base + 0x0070, reg_val);
+
+	reg_val = REG_RD32(addr_base + 0x0080);
+	if (color_killer) {
+		reg_val |= (1 << 3);
+	} else {
+		reg_val &= ~(1 << 3);
+	}
+	REG_WR32(addr_base + 0x0080, reg_val);
+}
+
+void TVD_set_sync_mode(__u8 fast_sync)
+{
+	__u32 reg_val = REG_RD32(addr_base + 0x0044);
+	if (fast_sync) {
+		reg_val &= ~(0x0F);
+		reg_val |= 0x0A;
+	} else {
+		reg_val &= ~(0x0F);
+		reg_val |= 0x05;
+	}
+	REG_WR32(addr_base + 0x0044, reg_val);
+}

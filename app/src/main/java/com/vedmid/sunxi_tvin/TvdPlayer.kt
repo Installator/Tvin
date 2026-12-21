@@ -27,6 +27,13 @@ object TvdPlayer {
         loadError?.let { throw IllegalStateException("libsunxi_tvin.so не загружена: $it", it) }
     }
 
+    const val COMB_3D = 0
+    const val COMB_2D = 1
+    const val COMB_NOTCH = 2
+
+    const val SYNC_NORMAL = 0
+    const val SYNC_FAST_VCR = 1
+
     external fun nativeStart(
         surface: Surface,
         devPath: String,
@@ -42,6 +49,9 @@ object TvdPlayer {
     external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
     external fun nativeSetDeinterlace(enabled: Boolean): Boolean
     external fun nativeSetCropTop(cropPercent: Float): Boolean
+    external fun nativeSetCombFilter(mode: Int): Boolean
+    external fun nativeSetAgc(enabled: Boolean, colorKiller: Boolean): Boolean
+    external fun nativeSetSyncMode(mode: Int): Boolean
     external fun nativeIsMockMode(): Boolean
     external fun nativeStartRecordingAvi(filepath: String): Boolean
     external fun nativeStopRecordingAvi()
@@ -95,6 +105,21 @@ object TvdPlayer {
     fun setCropTop(cropPercent: Float): Boolean {
         ensureLoaded()
         return nativeSetCropTop(cropPercent)
+    }
+
+    fun setCombFilter(mode: Int): Boolean {
+        ensureLoaded()
+        return nativeSetCombFilter(mode)
+    }
+
+    fun setAgc(enabled: Boolean, colorKiller: Boolean): Boolean {
+        ensureLoaded()
+        return nativeSetAgc(enabled, colorKiller)
+    }
+
+    fun setSyncMode(mode: Int): Boolean {
+        ensureLoaded()
+        return nativeSetSyncMode(mode)
     }
 
     fun isMockMode(): Boolean {

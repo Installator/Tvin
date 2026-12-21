@@ -337,7 +337,6 @@ bool TvdPlayer::initV4l2(const char* devPath, int channel) {
 
     // Triple-buffering: 3 кадра для захвата
     mFrameBuffers.resize(kNumBuffers);
-    const size_t frameSize = isNv16 ? ((size_t)mWidth * mHeight * 2) : ((size_t)mWidth * mHeight * 3 / 2);
     for (auto& buf : mFrameBuffers) {
         buf.resize(frameSize);
     }
@@ -1024,6 +1023,49 @@ bool TvdPlayer::setCropTop(float cropPercent) {
     std::lock_guard<std::mutex> lock(mStateMutex);
     mCropTop = cropPercent;
     LOGI("Crop top set to %.2f", cropPercent);
+    return true;
+}
+
+bool TvdPlayer::setCombFilter(int mode) {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    LOGI("Comb Filter set to mode %d", mode);
+    if (mFd >= 0 && !mMockMode) {
+        struct v4l2_streamparm parms;
+        memset(&parms, 0, sizeof(parms));
+        parms.type = V4L2_BUF_TYPE_PRIVATE;
+        parms.parm.raw_data[0] = 2; // TVD_COMB_SET
+        parms.parm.raw_data[1] = mode;
+        ioctl(mFd, VIDIOC_S_PARM, &parms);
+    }
+    return true;
+}
+
+bool TvdPlayer::setAgc(bool enabled, bool colorKiller) {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    LOGI("AGC set to %d, ColorKiller to %d", enabled ? 1 : 0, colorKiller ? 1 : 0);
+    if (mFd >= 0 && !mMockMode) {
+        struct v4l2_streamparm parms;
+        memset(&parms, 0, sizeof(parms));
+        parms.type = V4L2_BUF_TYPE_PRIVATE;
+        parms.parm.raw_data[0] = 3; // TVD_AGC_SET
+        parms.parm.raw_data[1] = enabled ? 1 : 0;
+        parms.parm.raw_data[2] = colorKiller ? 1 : 0;
+        ioctl(mFd, VIDIOC_S_PARM, &parms);
+    }
+    return true;
+}
+
+bool TvdPlayer::setSyncMode(int mode) {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    LOGI("Sync Mode set to %d", mode);
+    if (mFd >= 0 && !mMockMode) {
+        struct v4l2_streamparm parms;
+        memset(&parms, 0, sizeof(parms));
+        parms.type = V4L2_BUF_TYPE_PRIVATE;
+        parms.parm.raw_data[0] = 4; // TVD_SYNC_SET
+        parms.parm.raw_data[1] = mode;
+        ioctl(mFd, VIDIOC_S_PARM, &parms);
+    }
     return true;
 }
 

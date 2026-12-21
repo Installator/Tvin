@@ -55,6 +55,9 @@ typedef enum
 {
         TVD_UV_SWAP,
         TVD_COLOR_SET,
+        TVD_COMB_SET,
+        TVD_AGC_SET,
+        TVD_SYNC_SET,
 }tvd_param_t;
 
 
@@ -112,7 +115,7 @@ struct tvd_dev {
 	spinlock_t              slock;
 	struct mutex            mutex;
 	
-	struct vb2_alloc_ctx    *alloc_ctx; // TODO: remove for new version of vb2
+	struct vb2_alloc_ctx    *alloc_ctx;
 
 	/* various device info */
 	struct video_device     *vfd;

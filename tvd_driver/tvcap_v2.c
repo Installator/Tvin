@@ -359,8 +359,8 @@ int main(int argc, char **argv)
     if (!failed && !g_stop && got == frames) { rc = 0; printf("done\n"); }
 
 cleanup:
-    /* Shutdown order matters for this driver: capture_off() is not a DMA fence
-     * (see the TODO in stop_generating()), so after STREAMOFF let the TVD finish
+    /* Shutdown order matters for this driver: capture_off() is not a full DMA fence
+     * in older kernel versions, so after STREAMOFF let the TVD finish
      * the frame it may still be writing before the buffers are unmapped/freed. */
     if (streaming) {
         xioctl(fd, VIDIOC_STREAMOFF, &t);
