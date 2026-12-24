@@ -44,6 +44,7 @@ object TvdPlayer {
 
     external fun nativeStop()
     external fun nativeGetSignalStatus(devPath: String, channel: Int): Int
+    external fun nativeGetTelemetry(devPath: String, channel: Int): IntArray?
     external fun nativeSetChannel(channel: Int): Boolean
     external fun nativeSetPixelFormat(pixelFormat: Int): Boolean
     external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
@@ -139,9 +140,48 @@ object TvdPlayer {
         return SignalInfo(hasSignal = hasSignal, formatName = fmt, isPal = isPal)
     }
 
+    fun getTelemetry(devPath: String = "/dev/video1", channel: Int = 0): DecoderTelemetry? {
+        if (loadError != null) return null
+        val arr = nativeGetTelemetry(devPath, channel) ?: return null
+        if (arr.isEmpty() || arr[0] < 0) return null
+        return DecoderTelemetry(
+            hasSignal = arr[0] == 1,
+            isPal = arr[1] == 1,
+            combFilter = arr[2],
+            agcEnabled = arr[3] == 1,
+            colorKiller = arr[4] == 1,
+            syncMode = arr[5],
+            uvSwap = arr[6] == 1,
+            underruns = arr[7],
+            rawStatus = arr[8]
+        )
+    }
+
     data class SignalInfo(
         val hasSignal: Boolean,
         val formatName: String,
         val isPal: Boolean
     )
+
+    data class DecoderTelemetry(
+        val hasSignal: Boolean,
+        val isPal: Boolean,
+        val combFilter: Int,
+        val agcEnabled: Boolean,
+        val colorKiller: Boolean,
+        val syncMode: Int,
+        val uvSwap: Boolean,
+        val underruns: Int,
+        val rawStatus: Int
+    ) {
+        val combFilterName: String
+            get() = when (combFilter) {
+                COMB_2D -> "2D COMB"
+                COMB_NOTCH -> "NOTCH"
+                else -> "3D COMB"
+            }
+
+        val syncModeName: String
+            get() = if (syncMode == SYNC_FAST_VCR) "FAST VCR" else "NORMAL"
+    }
 }

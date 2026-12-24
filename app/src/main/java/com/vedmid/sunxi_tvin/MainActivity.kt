@@ -54,7 +54,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         override fun run() {
             updateSignalStatus()
             if (isStreaming) {
-                handler.postDelayed(this, 5000)
+                handler.postDelayed(this, 1000)
             }
         }
     }
@@ -468,8 +468,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private fun updateSignalStatus() {
         var hasSignal = false
+        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
         try {
-            val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
             val info = TvdPlayer.getSignalStatus(devPath, currentChannel)
             val fmtStr = if (currentFormat == TvdPlayer.FMT_NV16) "NV16" else "NV12"
             if (TvdPlayer.isMockMode()) {
@@ -485,6 +485,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             hasSignal = false
         }
         updateStatusCircle(hasSignal)
+        updateTelemetryOsd(devPath)
 
         if (isStreaming && hasSignal) {
             if (!hasAutoCollapsedSignal) {
@@ -495,6 +496,44 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         } else {
             hasAutoCollapsedSignal = false
+        }
+    }
+
+    private fun updateTelemetryOsd(devPath: String) {
+        if (!isStreaming) {
+            binding.tvTelemLock.text = "SIGNAL: STOPPED"
+            binding.tvTelemLock.setTextColor(Color.parseColor("#FF5555"))
+            binding.tvTelemFilter.text = "DSP: OFF  AGC: OFF"
+            binding.tvTelemSync.text = "SYNC: OFF  DROPS: 0"
+            return
+        }
+
+        try {
+            val telem = TvdPlayer.getTelemetry(devPath, currentChannel)
+            if (telem == null) {
+                binding.tvTelemLock.text = "SIGNAL: ERROR"
+                binding.tvTelemLock.setTextColor(Color.parseColor("#FF5555"))
+                return
+            }
+
+            val sigText = if (telem.hasSignal) {
+                val sysStr = if (telem.isPal) "PAL 576i" else "NTSC 480i"
+                "SIGNAL: LOCKED [$sysStr]"
+            } else {
+                "SIGNAL: SEARCHING..."
+            }
+            binding.tvTelemLock.text = sigText
+            binding.tvTelemLock.setTextColor(if (telem.hasSignal) Color.parseColor("#00FF00") else Color.parseColor("#FFA500"))
+
+            val agcStr = if (binding.cbAgc.isChecked) "ON" else "OFF"
+            val ckStr = if (binding.cbColorKiller.isChecked) "ON" else "OFF"
+            binding.tvTelemFilter.text = String.format(Locale.US, "DSP: %-8s AGC:%s CK:%s", telem.combFilterName, agcStr, ckStr)
+
+            val syncStr = if (binding.cbFastSync.isChecked) "FAST VCR" else "NORMAL"
+            val uvStr = if (isUvSwap) "SWAP" else "NORM"
+            binding.tvTelemSync.text = String.format(Locale.US, "SYNC: %-8s UV:%s DROP:%d", syncStr, uvStr, telem.underruns)
+        } catch (e: Throwable) {
+            e.printStackTrace()
         }
     }
 

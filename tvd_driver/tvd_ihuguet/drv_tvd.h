@@ -167,10 +167,12 @@ struct tvd_dev {
 
         unsigned int            uv_swap;
         unsigned int            color_valid;   /* set once user sent TVD_COLOR_SET */
+        unsigned int            comb_filter;   /* 0:default, 1:2D comb, 2:notch */
 	
         // frame interval (to control fps)
 	struct v4l2_fract       frameival_secs;    // selected by user, in seconds (set to 0/X or X/0 to avoid skipping frames)
 	unsigned long           frameival_jiffies; // frame interval converted to jiffies
         
 };
+
 

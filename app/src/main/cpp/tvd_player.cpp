@@ -189,6 +189,67 @@ int TvdPlayer::getSignalStatus(const char* devPath, int channel) {
     return st;
 }
 
+bool TvdPlayer::getTelemetry(const char* devPath, int channel, TvdTelemetry* outTelem) {
+    if (!outTelem) return false;
+    std::lock_guard<std::mutex> lock(mStateMutex);
+
+    if (mMockMode) {
+        outTelem->hasSignal = true;
+        outTelem->isPal = true;
+        outTelem->combFilter = 0;
+        outTelem->agcEnabled = true;
+        outTelem->colorKiller = true;
+        outTelem->syncMode = 0;
+        outTelem->uvSwap = mUvSwap;
+        outTelem->underruns = 0;
+        outTelem->rawStatus = 0x00040000;
+        return true;
+    }
+
+    int targetFd = mFd;
+    bool openedHere = false;
+
+    if (targetFd < 0) {
+        const char* path = (devPath && devPath[0]) ? devPath : mDevPath.c_str();
+        targetFd = open(path, O_RDWR | O_NONBLOCK, 0);
+        if (targetFd < 0) return false;
+        openedHere = true;
+    }
+
+    struct v4l2_format f;
+    memset(&f, 0, sizeof(f));
+    f.type = V4L2_BUF_TYPE_PRIVATE;
+
+    bool res = false;
+    if (xioctl(targetFd, VIDIOC_G_FMT, &f) >= 0) {
+        int statusByte = f.fmt.raw_data[PRIV_STATUS(channel)];
+        outTelem->hasSignal = (statusByte >= 0) && ((statusByte & STATUS_LOCKED) != 0);
+        outTelem->isPal = (statusByte >= 0) && ((statusByte & STATUS_PAL) != 0);
+
+        if (channel >= 0 && channel < 4) {
+            uint32_t rawSt = (uint32_t)f.fmt.raw_data[20 + channel * 4 + 0] |
+                            ((uint32_t)f.fmt.raw_data[20 + channel * 4 + 1] << 8) |
+                            ((uint32_t)f.fmt.raw_data[20 + channel * 4 + 2] << 16) |
+                            ((uint32_t)f.fmt.raw_data[20 + channel * 4 + 3] << 24);
+            outTelem->rawStatus = rawSt;
+        }
+
+        outTelem->combFilter = f.fmt.raw_data[36];
+        outTelem->uvSwap = (f.fmt.raw_data[37] != 0);
+        outTelem->underruns = (uint32_t)f.fmt.raw_data[38] | ((uint32_t)f.fmt.raw_data[39] << 8);
+        outTelem->agcEnabled = true;
+        outTelem->colorKiller = true;
+        outTelem->syncMode = 0;
+
+        res = true;
+    }
+
+    if (openedHere) {
+        close(targetFd);
+    }
+    return res;
+}
+
 bool TvdPlayer::initV4l2(const char* devPath, int channel) {
     mMockMode = false;
 

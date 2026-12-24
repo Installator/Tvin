@@ -23,12 +23,25 @@ struct V4l2Buffer {
     size_t length = 0;
 };
 
+struct TvdTelemetry {
+    bool hasSignal = false;
+    bool isPal = false;
+    int combFilter = 0; // 0=3D/Auto, 1=2D Comb, 2=Notch
+    bool agcEnabled = true;
+    bool colorKiller = true;
+    int syncMode = 0;    // 0=Normal, 1=Fast VCR
+    bool uvSwap = true;
+    uint32_t underruns = 0;
+    uint32_t rawStatus = 0;
+};
+
 class TvdPlayer {
 public:
     TvdPlayer();
     ~TvdPlayer();
 
     int getSignalStatus(const char* devPath, int channel);
+    bool getTelemetry(const char* devPath, int channel, TvdTelemetry* outTelem);
     bool start(ANativeWindow* window, const char* devPath, int channel, uint32_t pixelFormat = V4L2_PIX_FMT_NV12, bool uvSwap = true);
     void stop();
     bool isRunning() const { return mRunning.load(); }

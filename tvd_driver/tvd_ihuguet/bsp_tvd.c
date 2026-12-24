@@ -276,6 +276,11 @@ __u32 TVD_get_status(__u32 id)
 	return ((det<<0)+(system<<4));//bit0=det bit4=system
 }
 
+__u32 TVD_get_raw_status(__u32 id)
+{
+	return REG_RD32(addr_base + 0x0600 + 0x20 * id);
+}
+
 void TVD_set_color(__u32 id,__u32 luma,__u32 contrast,__u32 saturation,__u32 hue)
 {
         __u32 reg_val=0;
@@ -314,11 +319,15 @@ void TVD_uv_swap(__u8 uv_swap)
 void TVD_set_comb_filter(__u32 mode)
 {
 	__u32 reg_val = REG_RD32(addr_base + 0x0008);
-	reg_val &= ~(0x30);
+
+	reg_val &= ~(0x30); /* clear bits [5:4] */
+
 	if (mode == 1) {
-		reg_val |= (1 << 4); /* 2D Comb */
+		reg_val |= (1 << 4); /* 2D comb */
 	} else if (mode == 2) {
-		reg_val |= (2 << 4); /* Notch Filter */
+		reg_val |= (2 << 4); /* notch filter (more robust to noise) */
+	} else {
+		/* mode 0: hardware default value (bits [5:4] = 0) */
 	}
 	REG_WR32(addr_base + 0x0008, reg_val);
 }
@@ -354,3 +363,4 @@ void TVD_set_sync_mode(__u8 fast_sync)
 	}
 	REG_WR32(addr_base + 0x0044, reg_val);
 }
+

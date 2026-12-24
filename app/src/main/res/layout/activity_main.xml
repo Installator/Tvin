@@ -331,6 +331,55 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Decoder Telemetry OSD Box (Bottom-Left, directly above perfBox) -->
+    <LinearLayout
+        android:id="@+id/tvdTelemBox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/bg_perf_box"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        app:layout_constraintBottom_toTopOf="@id/perfBox"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <TextView
+            android:id="@+id/tvTelemLock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:text="SIGNAL: STOPPED"
+            android:textColor="#FF5555"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemFilter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="monospace"
+            android:text="DSP: 3D COMB  AGC: ON"
+            android:textColor="#00FFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemSync"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="monospace"
+            android:text="SYNC: NORMAL  DROPS: 0"
+            android:textColor="#FFFF00"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <!-- Performance Monitor Box (Bottom-Left) -->
     <LinearLayout
         android:id="@+id/perfBox"

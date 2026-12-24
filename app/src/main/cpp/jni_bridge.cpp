@@ -44,6 +44,40 @@ Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeGetSignalStatus(JNIEnv *env, jobject
     return status;
 }
 
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeGetTelemetry(JNIEnv *env, jobject thiz, jstring dev_path, jint channel) {
+    std::lock_guard<std::mutex> lock(gJniMutex);
+    if (!gPlayer) {
+        gPlayer = new TvdPlayer();
+    }
+    const char* pathStr = env->GetStringUTFChars(dev_path, nullptr);
+    TvdTelemetry t;
+    bool success = gPlayer->getTelemetry(pathStr, channel, &t);
+    env->ReleaseStringUTFChars(dev_path, pathStr);
+
+    jintArray result = env->NewIntArray(9);
+    if (!result) return nullptr;
+
+    jint fill[9];
+    if (success) {
+        fill[0] = t.hasSignal ? 1 : 0;
+        fill[1] = t.isPal ? 1 : 0;
+        fill[2] = t.combFilter;
+        fill[3] = t.agcEnabled ? 1 : 0;
+        fill[4] = t.colorKiller ? 1 : 0;
+        fill[5] = t.syncMode;
+        fill[6] = t.uvSwap ? 1 : 0;
+        fill[7] = (jint)t.underruns;
+        fill[8] = (jint)t.rawStatus;
+    } else {
+        fill[0] = -1;
+        for (int i = 1; i < 9; ++i) fill[i] = 0;
+    }
+
+    env->SetIntArrayRegion(result, 0, 9, fill);
+    return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetChannel(JNIEnv *env, jobject thiz, jint channel) {
     std::lock_guard<std::mutex> lock(gJniMutex);

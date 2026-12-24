@@ -346,6 +346,7 @@ static int apply_format (struct tvd_dev *dev)
 	TVD_config(dev->interface, dev->system);
 	/* TVD_config() resets the block and rewrites reg 0x18, restore user settings */
 	TVD_uv_swap(dev->uv_swap);
+	TVD_set_comb_filter(dev->comb_filter);
 	if (dev->color_valid)
 		TVD_set_color(0, dev->luma, dev->contrast, dev->saturation, dev->hue);
 	for (i = 0; i < 4; i++) {
@@ -376,9 +377,10 @@ static irqreturn_t tvd_irq(int irq, void *priv)
 	struct buffer *buf, *done_buf = NULL;
 	struct tvd_dev *dev = (struct tvd_dev *)priv;
 	struct dmaqueue *dma_q = &dev->vidq;
+	unsigned long flags = 0;
 	int i;
 
-	spin_lock(&dev->slock);
+	spin_lock_irqsave(&dev->slock, flags);
 	if (dev->first_flag == 0) {
 		dev->first_flag=1;
 		if (list_empty(&dma_q->list) || &dma_q->list == dma_q->list.next->next) {
@@ -444,7 +446,7 @@ set_next_addr:
 	set_addr(dev,buf);
 
 unlock:
-	spin_unlock(&dev->slock);
+	spin_unlock_irqrestore(&dev->slock, flags);
 
 	if (done_buf) {
 		vb2_buffer_done(&done_buf->vb, VB2_BUF_STATE_DONE);
@@ -918,9 +920,18 @@ static int vidioc_g_fmt_type_private(struct file *file, void *priv,struct v4l2_f
 	format->fmt.raw_data[13] = dev->channel_index[3];
 	
 	for(i=0;i<4;i++){
+		__u32 st = TVD_get_raw_status(i);
 		format->fmt.raw_data[16 + i] = TVD_get_status(i);
+		format->fmt.raw_data[20 + i * 4 + 0] = (u8)(st & 0xFF);
+		format->fmt.raw_data[20 + i * 4 + 1] = (u8)((st >> 8) & 0xFF);
+		format->fmt.raw_data[20 + i * 4 + 2] = (u8)((st >> 16) & 0xFF);
+		format->fmt.raw_data[20 + i * 4 + 3] = (u8)((st >> 24) & 0xFF);
 	}
-	
+	format->fmt.raw_data[36] = (u8)dev->comb_filter;
+	format->fmt.raw_data[37] = (u8)dev->uv_swap;
+	format->fmt.raw_data[38] = (u8)(dev->vidq.underruns & 0xFF);
+	format->fmt.raw_data[39] = (u8)((dev->vidq.underruns >> 8) & 0xFF);
+
 	return 0;
 }
 
@@ -1174,7 +1185,11 @@ static int vidioc_s_parm(struct file *file, void *priv,struct v4l2_streamparm *p
 		}
 		else if(parms->parm.raw_data[0] == TVD_COMB_SET)
 		{
-			TVD_set_comb_filter((__u32)parms->parm.raw_data[1]);
+			/* 0: default, 1: 2D comb, 2: notch (runtime-switchable, e.g. under FPV interference) */
+			if (parms->parm.raw_data[1] > 2)
+				return -EINVAL;
+			dev->comb_filter = (__u32)parms->parm.raw_data[1];
+			TVD_set_comb_filter(dev->comb_filter);
 		}
 		else if(parms->parm.raw_data[0] == TVD_AGC_SET)
 		{
@@ -1767,3 +1782,4 @@ module_exit(tvd_exit);
 MODULE_AUTHOR("jshwang");
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("TV decoder driver");
+
