@@ -19,6 +19,32 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
+    <!-- No Signal Overlay (Shown when capture is stopped, 4:3 ratio) -->
+    <FrameLayout
+        android:id="@+id/noSignalOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#0000AA"
+        android:clickable="false"
+        android:focusable="false"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintDimensionRatio="4:3"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <TextView
+            android:id="@+id/tvNoSignal"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="NO SIGNAL"
+            android:textColor="#FFFFFF"
+            android:textSize="32sp"
+            android:textStyle="bold" />
+    </FrameLayout>
+
     <!-- Top Settings Panel Container -->
     <LinearLayout
         android:id="@+id/panelContainer"
@@ -37,40 +63,237 @@
             android:background="#80000000"
             android:focusable="true"
             android:focusableInTouchMode="true"
-            android:orientation="vertical"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
             android:padding="8dp">
 
-            <!-- Top Row: Device Path & Status -->
+            <!-- Left Group: Channel & Format -->
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- Channel Selector -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Канал:"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rgChannels"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rbCh0"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:checked="true"
+                            android:text="CH 1"
+                            android:textColor="#FFFFFF" />
+
+                        <RadioButton
+                            android:id="@+id/rbCh1"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:text="CH 2"
+                            android:textColor="#FFFFFF" />
+
+                        <RadioButton
+                            android:id="@+id/rbCh2"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:text="CH 3"
+                            android:textColor="#FFFFFF" />
+
+                        <RadioButton
+                            android:id="@+id/rbCh3"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:text="CH 4"
+                            android:textColor="#FFFFFF" />
+                    </RadioGroup>
+                </LinearLayout>
+
+                <!-- Format Switch Selector -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="NV12"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchFormat"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:layout_marginEnd="6dp"
+                        app:thumbTint="@color/control_tint"
+                        app:trackTint="@color/control_tint" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="NV16"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Middle Group (Right of Channel & Format): Filtering Functions -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="16dp"
+                android:orientation="vertical">
+
+                <!-- Row 1 of Filters: UV Swap, Deinterlace, Crop VBI -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <CheckBox
+                        android:id="@+id/cbUvSwap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="true"
+                        android:text="UV Swap"
+                        android:textColor="#FFFFFF" />
+
+                    <CheckBox
+                        android:id="@+id/cbDeinterlace"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="true"
+                        android:text="Деинтерлейс"
+                        android:textColor="#FFFFFF" />
+
+                    <CheckBox
+                        android:id="@+id/cbCropTop"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="true"
+                        android:text="Обрезать VBI"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+
+                <!-- Row 2 of Filters: Y/C Filter & AGC, Color Killer, Fast Sync -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Y/C:"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rgCombFilter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rbComb3D"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:checked="true"
+                            android:text="3D"
+                            android:textColor="#FFFFFF" />
+
+                        <RadioButton
+                            android:id="@+id/rbComb2D"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:text="2D"
+                            android:textColor="#FFFFFF" />
+
+                        <RadioButton
+                            android:id="@+id/rbCombNotch"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:buttonTint="@color/control_tint"
+                            android:text="Notch"
+                            android:textColor="#FFFFFF" />
+                    </RadioGroup>
+
+                    <CheckBox
+                        android:id="@+id/cbAgc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="true"
+                        android:text="AGC"
+                        android:textColor="#FFFFFF" />
+
+                    <CheckBox
+                        android:id="@+id/cbColorKiller"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="true"
+                        android:text="CK"
+                        android:textColor="#FFFFFF" />
+
+                    <CheckBox
+                        android:id="@+id/cbFastSync"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        app:buttonTint="@color/control_tint"
+                        android:checked="false"
+                        android:text="FastSync"
+                        android:textColor="#FFFFFF" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Right Group: Status Circle & Start/Stop + Record Buttons -->
+            <LinearLayout
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <EditText
-                    android:id="@+id/etDevicePath"
-                    android:layout_width="140dp"
-                    android:layout_height="wrap_content"
-                    android:background="#33FFFFFF"
-                    android:hint="/dev/video1"
-                    android:inputType="text"
-                    android:padding="6dp"
-                    android:text="/dev/video1"
-                    android:textColor="#FFFFFF"
-                    android:textColorHint="#AAAAAA"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/tvStatus"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="12dp"
-                    android:text="Статус: Не запущен"
-                    android:textColor="#00FF00"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
+                android:orientation="horizontal"
+                android:layout_marginStart="12dp">
 
                 <ImageView
                     android:id="@+id/ivStatusCircle"
@@ -100,214 +323,6 @@
                         android:text="Запись" />
                 </LinearLayout>
             </LinearLayout>
-
-            <!-- Second Row: Channel Selectors -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Канал CVBS:"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp" />
-
-                <RadioGroup
-                    android:id="@+id/rgChannels"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:orientation="horizontal">
-
-                    <RadioButton
-                        android:id="@+id/rbCh0"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="CH 1"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbCh1"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="CH 2"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbCh2"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="CH 3"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbCh3"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="CH 4"
-                        android:textColor="#FFFFFF" />
-                </RadioGroup>
-            </LinearLayout>
-
-            <!-- Third Row: Format & UV Swap -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Формат:"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp" />
-
-                <RadioGroup
-                    android:id="@+id/rgFormat"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:orientation="horizontal">
-
-                    <RadioButton
-                        android:id="@+id/rbNv12"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="NV12 (4:2:0)"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbNv16"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="NV16 (4:2:2)"
-                        android:textColor="#FFFFFF" />
-                </RadioGroup>
-
-                <CheckBox
-                    android:id="@+id/cbUvSwap"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:checked="true"
-                    android:text="UV Swap"
-                    android:textColor="#FFFFFF" />
-            </LinearLayout>
-
-            <!-- Fourth Row: Deinterlace & Crop Top VBI -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <CheckBox
-                    android:id="@+id/cbDeinterlace"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Убрать гребёнку"
-                    android:textColor="#FFFFFF" />
-
-                <CheckBox
-                    android:id="@+id/cbCropTop"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
-                    android:checked="true"
-                    android:text="Обрезать VBI (5%)"
-                    android:textColor="#FFFFFF" />
-            </LinearLayout>
-
-            <!-- Fifth Row: Hardware DSP Filters (Comb / Notch) -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Фильтр Y/C:"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp" />
-
-                <RadioGroup
-                    android:id="@+id/rgCombFilter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:orientation="horizontal">
-
-                    <RadioButton
-                        android:id="@+id/rbComb3D"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:checked="true"
-                        android:text="3D Comb"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbComb2D"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="2D Comb"
-                        android:textColor="#FFFFFF" />
-
-                    <RadioButton
-                        android:id="@+id/rbCombNotch"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Notch Filter"
-                        android:textColor="#FFFFFF" />
-                </RadioGroup>
-            </LinearLayout>
-
-            <!-- Sixth Row: AGC, Color Killer & Sync Slicer -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <CheckBox
-                    android:id="@+id/cbAgc"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="АВУ (AGC)"
-                    android:textColor="#FFFFFF" />
-
-                <CheckBox
-                    android:id="@+id/cbColorKiller"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:checked="true"
-                    android:text="Color Killer"
-                    android:textColor="#FFFFFF" />
-
-                <CheckBox
-                    android:id="@+id/cbFastSync"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:checked="false"
-                    android:text="Fast Sync (VCR/FPV)"
-                    android:textColor="#FFFFFF" />
-            </LinearLayout>
         </LinearLayout>
 
         <!-- Strip with arrow (Toggle handle) at top center -->
@@ -331,6 +346,55 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Framerate OSD Box (Bottom-Left, directly above tvdTelemBox) -->
+    <LinearLayout
+        android:id="@+id/fpsBox"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/bg_perf_box"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        app:layout_constraintBottom_toTopOf="@id/tvdTelemBox"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <TextView
+            android:id="@+id/tvFpsCurrent"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="FPS:   0.0"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvFpsAvg"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="AVG:   0.0"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvFpsLow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="0.1% LOW: 0.0"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <!-- Decoder Telemetry OSD Box (Bottom-Left, directly above perfBox) -->
     <LinearLayout
         android:id="@+id/tvdTelemBox"
@@ -351,20 +415,42 @@
             android:id="@+id/tvTelemLock"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/vcr_mono_cyr"
             android:text="SIGNAL: STOPPED"
-            android:textColor="#FF5555"
+            android:textColor="#00FF00"
             android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
-            android:id="@+id/tvTelemFilter"
+            android:id="@+id/tvTelemDsp"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:fontFamily="monospace"
-            android:text="DSP: 3D COMB  AGC: ON"
-            android:textColor="#00FFFF"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="DSP: 3D COMB"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemAgc"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="AGC: ON"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemCk"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="CK: ON"
+            android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -373,9 +459,31 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:fontFamily="monospace"
-            android:text="SYNC: NORMAL  DROPS: 0"
-            android:textColor="#FFFF00"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="SYNC: NORMAL"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemUv"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="UV: SWAP"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvTelemDrops"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:fontFamily="@font/vcr_mono_cyr"
+            android:text="DROPS: 0"
+            android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -400,7 +508,7 @@
             android:id="@+id/tvPerfCpu0"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/vcr_mono_cyr"
             android:text="CPU0:   0%"
             android:textColor="#00FF00"
             android:textSize="11sp"
@@ -411,7 +519,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/vcr_mono_cyr"
             android:text="CPU1:   0%"
             android:textColor="#00FF00"
             android:textSize="11sp"
@@ -422,7 +530,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:fontFamily="monospace"
+            android:fontFamily="@font/vcr_mono_cyr"
             android:text="GPU:    0%"
             android:textColor="#00FF00"
             android:textSize="11sp"

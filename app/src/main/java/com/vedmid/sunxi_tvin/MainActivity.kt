@@ -8,13 +8,15 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import androidx.core.widget.doAfterTextChanged
+import androidx.core.content.edit
+import androidx.core.view.isVisible
 import com.vedmid.sunxi_tvin.databinding.ActivityMainBinding
 import java.io.File
 import java.io.FileNotFoundException
@@ -33,11 +35,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var isUvSwap = true
     private var isPanelExpanded = true
     private var hasAutoCollapsedSignal = false
+    private var lastRecordingDir: File? = null
 
     companion object {
         private const val REQUEST_STORAGE_PERMISSION = 1001
         private const val PREFS_NAME = "tvin_settings"
-        private const val KEY_DEVICE_PATH = "device_path"
+        private const val DEFAULT_DEVICE_PATH = "/dev/video1"
         private const val KEY_CHANNEL = "channel"
         private const val KEY_FORMAT = "format"
         private const val KEY_UV_SWAP = "uv_swap"
@@ -69,12 +72,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         binding.surfaceView.holder.addCallback(this)
 
         TvdPlayer.loadError?.let { err ->
-            binding.tvStatus.text = "Статус: нативная библиотека не загружена"
             Toast.makeText(this, "Не загрузилась libsunxi_tvin.so:\n$err", Toast.LENGTH_LONG).show()
         }
 
-        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
-        checkDeviceAccess(devPath)
+        checkDeviceAccess(DEFAULT_DEVICE_PATH)
 
         binding.btnStartStop.setOnClickListener {
             if (isStreaming) {
@@ -94,10 +95,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         binding.btnTogglePanel.setOnClickListener {
             togglePanel()
-        }
-
-        binding.etDevicePath.doAfterTextChanged {
-            saveSettings()
         }
 
         binding.rgChannels.setOnCheckedChangeListener { _, checkedId ->
@@ -123,11 +120,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             updateSignalStatus()
         }
 
-        binding.rgFormat.setOnCheckedChangeListener { _, checkedId ->
-            currentFormat = when (checkedId) {
-                R.id.rbNv16 -> TvdPlayer.FMT_NV16
-                else -> TvdPlayer.FMT_NV12
-            }
+        binding.switchFormat.setOnCheckedChangeListener { _, isChecked ->
+            currentFormat = if (isChecked) TvdPlayer.FMT_NV16 else TvdPlayer.FMT_NV12
             saveSettings()
             if (isStreaming) {
                 try {
@@ -239,7 +233,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun loadSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
 
-        val savedDevicePath = prefs.getString(KEY_DEVICE_PATH, "/dev/video1") ?: "/dev/video1"
         currentChannel = prefs.getInt(KEY_CHANNEL, 0)
         currentFormat = prefs.getInt(KEY_FORMAT, TvdPlayer.FMT_NV12)
         isUvSwap = prefs.getBoolean(KEY_UV_SWAP, true)
@@ -250,8 +243,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val isColorKiller = prefs.getBoolean(KEY_COLOR_KILLER, true)
         val isFastSync = prefs.getBoolean(KEY_FAST_SYNC, false)
 
-        binding.etDevicePath.setText(savedDevicePath)
-
         val channelRbId = when (currentChannel) {
             0 -> R.id.rbCh0
             1 -> R.id.rbCh1
@@ -261,11 +252,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         binding.rgChannels.check(channelRbId)
 
-        val formatRbId = when (currentFormat) {
-            TvdPlayer.FMT_NV16 -> R.id.rbNv16
-            else -> R.id.rbNv12
-        }
-        binding.rgFormat.check(formatRbId)
+        binding.switchFormat.isChecked = (currentFormat == TvdPlayer.FMT_NV16)
 
         binding.cbUvSwap.isChecked = isUvSwap
         binding.cbDeinterlace.isChecked = isDeinterlace
@@ -283,24 +270,23 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun saveSettings() {
-        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
+        currentFormat = if (binding.switchFormat.isChecked) TvdPlayer.FMT_NV16 else TvdPlayer.FMT_NV12
         val combMode = when (binding.rgCombFilter.checkedRadioButtonId) {
             R.id.rbComb2D -> TvdPlayer.COMB_2D
             R.id.rbCombNotch -> TvdPlayer.COMB_NOTCH
             else -> TvdPlayer.COMB_3D
         }
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-            .putString(KEY_DEVICE_PATH, devPath)
-            .putInt(KEY_CHANNEL, currentChannel)
-            .putInt(KEY_FORMAT, currentFormat)
-            .putBoolean(KEY_UV_SWAP, isUvSwap)
-            .putBoolean(KEY_DEINTERLACE, binding.cbDeinterlace.isChecked)
-            .putBoolean(KEY_CROP_TOP, binding.cbCropTop.isChecked)
-            .putInt(KEY_COMB_FILTER, combMode)
-            .putBoolean(KEY_AGC, binding.cbAgc.isChecked)
-            .putBoolean(KEY_COLOR_KILLER, binding.cbColorKiller.isChecked)
-            .putBoolean(KEY_FAST_SYNC, binding.cbFastSync.isChecked)
-            .apply()
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit {
+            putInt(KEY_CHANNEL, currentChannel)
+            putInt(KEY_FORMAT, currentFormat)
+            putBoolean(KEY_UV_SWAP, isUvSwap)
+            putBoolean(KEY_DEINTERLACE, binding.cbDeinterlace.isChecked)
+            putBoolean(KEY_CROP_TOP, binding.cbCropTop.isChecked)
+            putInt(KEY_COMB_FILTER, combMode)
+            putBoolean(KEY_AGC, binding.cbAgc.isChecked)
+            putBoolean(KEY_COLOR_KILLER, binding.cbColorKiller.isChecked)
+            putBoolean(KEY_FAST_SYNC, binding.cbFastSync.isChecked)
+        }
     }
 
     private fun getPerfColor(percent: Int): Int {
@@ -335,7 +321,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     }
 
     private fun startStream() {
-        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
         val surface = binding.surfaceView.holder.surface
 
         if (!surface.isValid) {
@@ -344,7 +329,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         try {
-            val success = TvdPlayer.start(surface, devPath, currentChannel, currentFormat, isUvSwap)
+            val success = TvdPlayer.start(surface, DEFAULT_DEVICE_PATH, currentChannel, currentFormat, isUvSwap)
             if (success) {
                 TvdPlayer.setDeinterlace(binding.cbDeinterlace.isChecked)
                 TvdPlayer.setCropTop(if (binding.cbCropTop.isChecked) 0.05f else 0.0f)
@@ -357,6 +342,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 TvdPlayer.setAgc(binding.cbAgc.isChecked, binding.cbColorKiller.isChecked)
                 TvdPlayer.setSyncMode(if (binding.cbFastSync.isChecked) TvdPlayer.SYNC_FAST_VCR else TvdPlayer.SYNC_NORMAL)
                 isStreaming = true
+                binding.noSignalOverlay.isVisible = false
                 binding.btnStartStop.text = "Стоп"
                 handler.post(statusRunnable)
 
@@ -364,12 +350,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 if (TvdPlayer.isMockMode()) {
                     Toast.makeText(this, "Эмулятор: Запущен тестовый ТВ-сигнал (Mock Mode, $fmtStr)", Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(this, "Запуск захвата $devPath ($fmtStr, Канал $currentChannel)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Запуск захвата $DEFAULT_DEVICE_PATH ($fmtStr, Канал $currentChannel)", Toast.LENGTH_SHORT).show()
                 }
             } else {
-                Toast.makeText(this, "Ошибка открытия $devPath (нативный метод вернул false)", Toast.LENGTH_LONG).show()
+                binding.noSignalOverlay.isVisible = true
+                Toast.makeText(this, "Ошибка открытия $DEFAULT_DEVICE_PATH (нативный метод вернул false)", Toast.LENGTH_LONG).show()
             }
         } catch (e: Throwable) {
+            binding.noSignalOverlay.isVisible = true
             Toast.makeText(this, "Ошибка запуска стрима:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
         }
     }
@@ -386,9 +374,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         } catch (e: Throwable) {
             Toast.makeText(this, "Ошибка остановки:\n${e.stackTraceToString()}", Toast.LENGTH_LONG).show()
         }
+        binding.noSignalOverlay.isVisible = true
         binding.btnStartStop.text = "Старт"
-        binding.tvStatus.text = "Статус: Остановлен"
+        stopBlinking()
         updateStatusCircle(hasSignal = false)
+        updateTelemetryOsd(DEFAULT_DEVICE_PATH)
+        updateFpsOsd()
         expandPanel()
     }
 
@@ -416,10 +407,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_STORAGE_PERMISSION) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            if (grantResults.isNotEmpty() && (grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
                 startRecordingInternal()
             } else {
-                Toast.makeText(this, "Нет прав на запись в /mnt/sdcard/DCIM", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Нет прав на запись видео", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -429,17 +420,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
             val fileName = "CVBS_$timeStamp.avi"
 
-            var dcimDir = File("/mnt/sdcard/DCIM")
-            try {
-                if (!dcimDir.exists()) {
-                    dcimDir.mkdirs()
-                }
-            } catch (e: Throwable) {
-                e.printStackTrace()
+            var dcimDir: File? = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
+            if (dcimDir == null || (!dcimDir.exists() && !dcimDir.mkdirs())) {
+                dcimDir = getExternalFilesDir(Environment.DIRECTORY_DCIM) ?: filesDir
             }
-            if (!dcimDir.exists() || !dcimDir.canWrite()) {
-                dcimDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM)
-            }
+            lastRecordingDir = dcimDir
             val outputFile = File(dcimDir, fileName)
 
             if (TvdPlayer.startRecordingAvi(outputFile.absolutePath)) {
@@ -463,29 +448,26 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
         isRecording = false
         binding.btnRecord.text = "Запись"
-        Toast.makeText(this, "Запись AVI сохранена в /mnt/sdcard/DCIM", Toast.LENGTH_SHORT).show()
+        val pathStr = lastRecordingDir?.absolutePath ?: "DCIM"
+        Toast.makeText(this, "Запись AVI сохранена в $pathStr", Toast.LENGTH_SHORT).show()
     }
 
     private fun updateSignalStatus() {
-        var hasSignal = false
-        val devPath = binding.etDevicePath.text.toString().trim().ifEmpty { "/dev/video1" }
+        var hasSignal: Boolean
         try {
-            val info = TvdPlayer.getSignalStatus(devPath, currentChannel)
-            val fmtStr = if (currentFormat == TvdPlayer.FMT_NV16) "NV16" else "NV12"
+            val info = TvdPlayer.getSignalStatus(DEFAULT_DEVICE_PATH, currentChannel)
             if (TvdPlayer.isMockMode()) {
-                binding.tvStatus.text = "Статус: Эмулятор (Тест PAL 720x576, $fmtStr)"
                 hasSignal = true
             } else {
-                binding.tvStatus.text = "Статус: ${info.formatName} [$fmtStr]"
                 hasSignal = info.hasSignal
             }
         } catch (e: Throwable) {
             e.printStackTrace()
-            binding.tvStatus.text = "Статус: Ошибка опроса"
             hasSignal = false
         }
         updateStatusCircle(hasSignal)
-        updateTelemetryOsd(devPath)
+        updateTelemetryOsd(DEFAULT_DEVICE_PATH)
+        updateFpsOsd()
 
         if (isStreaming && hasSignal) {
             if (!hasAutoCollapsedSignal) {
@@ -499,39 +481,85 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
     }
 
+    private fun updateFpsOsd() {
+        if (!isStreaming) {
+            binding.tvFpsCurrent.text = "FPS:   0.0"
+            binding.tvFpsAvg.text = "AVG:   0.0"
+            binding.tvFpsLow.text = "0.1% LOW: 0.0"
+            return
+        }
+
+        try {
+            val stats = TvdPlayer.getFpsStats()
+            binding.tvFpsCurrent.text = String.format(Locale.US, "FPS:   %4.1f", stats.currentFps)
+            binding.tvFpsAvg.text = String.format(Locale.US, "AVG:   %4.1f", stats.avgFps)
+            binding.tvFpsLow.text = String.format(Locale.US, "0.1%% LOW: %4.1f", stats.low01Fps)
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+    }
+
     private fun updateTelemetryOsd(devPath: String) {
+        val greenColor = Color.GREEN
+        val whiteColor = Color.WHITE
+
+        binding.tvTelemLock.setTextColor(greenColor)
+        binding.tvTelemDsp.setTextColor(whiteColor)
+        binding.tvTelemAgc.setTextColor(whiteColor)
+        binding.tvTelemCk.setTextColor(whiteColor)
+        binding.tvTelemSync.setTextColor(whiteColor)
+        binding.tvTelemUv.setTextColor(whiteColor)
+        binding.tvTelemDrops.setTextColor(whiteColor)
+
+        val agcStr = if (binding.cbAgc.isChecked) "ON" else "OFF"
+        val ckStr = if (binding.cbColorKiller.isChecked) "ON" else "OFF"
+        val syncStr = if (binding.cbFastSync.isChecked) "FAST VCR" else "NORMAL"
+        val uvStr = if (isUvSwap) "SWAP" else "NORM"
+        val defaultDsp = when (binding.rgCombFilter.checkedRadioButtonId) {
+            R.id.rbComb2D -> "2D COMB"
+            R.id.rbCombNotch -> "NOTCH"
+            else -> "3D COMB"
+        }
+
         if (!isStreaming) {
             binding.tvTelemLock.text = "SIGNAL: STOPPED"
-            binding.tvTelemLock.setTextColor(Color.parseColor("#FF5555"))
-            binding.tvTelemFilter.text = "DSP: OFF  AGC: OFF"
-            binding.tvTelemSync.text = "SYNC: OFF  DROPS: 0"
+            binding.tvTelemDsp.text = "DSP: $defaultDsp"
+            binding.tvTelemAgc.text = "AGC: $agcStr"
+            binding.tvTelemCk.text = "CK: $ckStr"
+            binding.tvTelemSync.text = "SYNC: $syncStr"
+            binding.tvTelemUv.text = "UV: $uvStr"
+            binding.tvTelemDrops.text = "DROPS: 0"
             return
         }
 
         try {
             val telem = TvdPlayer.getTelemetry(devPath, currentChannel)
             if (telem == null) {
-                binding.tvTelemLock.text = "SIGNAL: ERROR"
-                binding.tvTelemLock.setTextColor(Color.parseColor("#FF5555"))
+                binding.tvTelemLock.text = "SIGNAL: STOPPED"
+                binding.tvTelemDsp.text = "DSP: $defaultDsp"
+                binding.tvTelemAgc.text = "AGC: $agcStr"
+                binding.tvTelemCk.text = "CK: $ckStr"
+                binding.tvTelemSync.text = "SYNC: $syncStr"
+                binding.tvTelemUv.text = "UV: $uvStr"
+                binding.tvTelemDrops.text = "DROPS: 0"
                 return
             }
 
             val sigText = if (telem.hasSignal) {
-                val sysStr = if (telem.isPal) "PAL 576i" else "NTSC 480i"
-                "SIGNAL: LOCKED [$sysStr]"
+                val resStr = if (telem.isPal) "PAL 576i" else "NTSC 480i"
+                "SIGNAL: $resStr"
             } else {
-                "SIGNAL: SEARCHING..."
+                "SIGNAL: SEARCH..."
             }
             binding.tvTelemLock.text = sigText
-            binding.tvTelemLock.setTextColor(if (telem.hasSignal) Color.parseColor("#00FF00") else Color.parseColor("#FFA500"))
 
-            val agcStr = if (binding.cbAgc.isChecked) "ON" else "OFF"
-            val ckStr = if (binding.cbColorKiller.isChecked) "ON" else "OFF"
-            binding.tvTelemFilter.text = String.format(Locale.US, "DSP: %-8s AGC:%s CK:%s", telem.combFilterName, agcStr, ckStr)
-
-            val syncStr = if (binding.cbFastSync.isChecked) "FAST VCR" else "NORMAL"
-            val uvStr = if (isUvSwap) "SWAP" else "NORM"
-            binding.tvTelemSync.text = String.format(Locale.US, "SYNC: %-8s UV:%s DROP:%d", syncStr, uvStr, telem.underruns)
+            val dspStr = telem.combFilterName.ifEmpty { defaultDsp }
+            binding.tvTelemDsp.text = "DSP: $dspStr"
+            binding.tvTelemAgc.text = "AGC: $agcStr"
+            binding.tvTelemCk.text = "CK: $ckStr"
+            binding.tvTelemSync.text = "SYNC: $syncStr"
+            binding.tvTelemUv.text = "UV: $uvStr"
+            binding.tvTelemDrops.text = "DROPS: ${telem.underruns}"
         } catch (e: Throwable) {
             e.printStackTrace()
         }
@@ -569,9 +597,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 .rotation(180f)
                 .setDuration(300)
                 .start()
+            binding.btnTogglePanel.animate()
+                .alpha(0f)
+                .setDuration(300)
+                .start()
         } else {
             binding.panelContainer.translationY = targetY
             binding.ivToggleArrow.rotation = 180f
+            binding.btnTogglePanel.alpha = 0f
         }
     }
 
@@ -588,9 +621,72 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 .rotation(0f)
                 .setDuration(300)
                 .start()
+            binding.btnTogglePanel.animate()
+                .alpha(1f)
+                .setDuration(300)
+                .start()
         } else {
             binding.panelContainer.translationY = 0f
             binding.ivToggleArrow.rotation = 0f
+            binding.btnTogglePanel.alpha = 1f
+        }
+    }
+
+    private var touchStartY = 0f
+    private var isDraggingPanel = false
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_HOVER_MOVE || event.action == MotionEvent.ACTION_MOVE) {
+            handlePointerY(event.rawY)
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        handleTouchGesture(event)
+        if (event.action == MotionEvent.ACTION_MOVE) {
+            handlePointerY(event.rawY)
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun handlePointerY(rawY: Float) {
+        if (!isPanelExpanded) {
+            if (rawY <= 50f) {
+                if (binding.btnTogglePanel.alpha < 1f) {
+                    binding.btnTogglePanel.animate().cancel()
+                    binding.btnTogglePanel.alpha = 1f
+                }
+            } else {
+                if (binding.btnTogglePanel.alpha > 0f) {
+                    binding.btnTogglePanel.animate().cancel()
+                    binding.btnTogglePanel.animate().alpha(0f).setDuration(200).start()
+                }
+            }
+        }
+    }
+
+    private fun handleTouchGesture(event: MotionEvent) {
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                touchStartY = event.rawY
+                isDraggingPanel = (!isPanelExpanded && touchStartY <= 120f) || (isPanelExpanded && touchStartY <= binding.panelContainer.height.toFloat() + 50f)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (isDraggingPanel) {
+                    val dy = event.rawY - touchStartY
+                    if (!isPanelExpanded && dy > 30f) {
+                        expandPanel()
+                        isDraggingPanel = false
+                    } else if (isPanelExpanded && dy < -30f) {
+                        collapsePanel()
+                        isDraggingPanel = false
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                isDraggingPanel = false
+            }
         }
     }
 
@@ -598,8 +694,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private val blinkRunnable = object : Runnable {
         override fun run() {
             if (!isBlinking) return
-            binding.ivStatusCircle.visibility =
-                if (binding.ivStatusCircle.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
+            binding.ivStatusCircle.isVisible = !binding.ivStatusCircle.isVisible
             handler.postDelayed(this, 1000)
         }
     }
@@ -607,7 +702,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun startBlinking() {
         if (!isBlinking) {
             isBlinking = true
-            binding.ivStatusCircle.visibility = View.VISIBLE
+            binding.ivStatusCircle.isVisible = true
             handler.removeCallbacks(blinkRunnable)
             handler.postDelayed(blinkRunnable, 1000)
         }
@@ -618,7 +713,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             isBlinking = false
             handler.removeCallbacks(blinkRunnable)
         }
-        binding.ivStatusCircle.visibility = View.VISIBLE
+        binding.ivStatusCircle.isVisible = true
     }
 
     private fun updateStatusCircle(hasSignal: Boolean) {
@@ -661,6 +756,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         super.onDestroy()
         perfMonitor.stop()
         stopBlinking()
+        handler.removeCallbacksAndMessages(null)
         if (isStreaming) {
             stopStream()
         }

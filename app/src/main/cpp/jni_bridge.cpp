@@ -78,6 +78,24 @@ Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeGetTelemetry(JNIEnv *env, jobject th
     return result;
 }
 
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeGetFpsStats(JNIEnv *env, jobject thiz) {
+    std::lock_guard<std::mutex> lock(gJniMutex);
+    jfloatArray result = env->NewFloatArray(3);
+    if (!result) return nullptr;
+
+    jfloat fill[3] = {0.0f, 0.0f, 0.0f};
+    if (gPlayer) {
+        TvdFpsStats stats = gPlayer->getFpsStats();
+        fill[0] = stats.currentFps;
+        fill[1] = stats.avgFps;
+        fill[2] = stats.low01Fps;
+    }
+
+    env->SetFloatArrayRegion(result, 0, 3, fill);
+    return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_vedmid_sunxi_1tvin_TvdPlayer_nativeSetChannel(JNIEnv *env, jobject thiz, jint channel) {
     std::lock_guard<std::mutex> lock(gJniMutex);

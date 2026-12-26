@@ -250,6 +250,64 @@ bool TvdPlayer::getTelemetry(const char* devPath, int channel, TvdTelemetry* out
     return res;
 }
 
+TvdFpsStats TvdPlayer::getFpsStats() {
+    std::lock_guard<std::mutex> lock(mFpsMutex);
+    TvdFpsStats stats;
+
+    if (!mRunning.load() || mTotalRenderedFrames == 0) {
+        return stats;
+    }
+
+    auto now = std::chrono::steady_clock::now();
+
+    // 1. Current FPS (кадры за последнюю секунду)
+    auto oneSecAgo = now - std::chrono::milliseconds(1000);
+    int countInLastSec = 0;
+    for (auto it = mFrameTimestamps.rbegin(); it != mFrameTimestamps.rend(); ++it) {
+        if (*it >= oneSecAgo) {
+            countInLastSec++;
+        } else {
+            break;
+        }
+    }
+
+    if (!mFrameTimestamps.empty() && (now - mFrameTimestamps.back()) > std::chrono::milliseconds(1000)) {
+        stats.currentFps = 0.0f;
+    } else {
+        stats.currentFps = static_cast<float>(countInLastSec);
+    }
+
+    // 2. Average FPS (всего кадров / время работы)
+    double totalSec = std::chrono::duration<double>(now - mStreamStartTime).count();
+    if (totalSec > 0.1) {
+        stats.avgFps = static_cast<float>(static_cast<double>(mTotalRenderedFrames) / totalSec);
+    } else {
+        stats.avgFps = stats.currentFps;
+    }
+
+    // 3. 0.1% Low FPS (99.9-й перцентиль времени кадра за последние 500 кадров)
+    if (!mFrameDurationsMs.empty()) {
+        std::vector<double> sortedDurations = mFrameDurationsMs;
+        std::sort(sortedDurations.begin(), sortedDurations.end());
+
+        size_t pIndex = static_cast<size_t>(0.999 * (sortedDurations.size() - 1));
+        if (pIndex >= sortedDurations.size()) {
+            pIndex = sortedDurations.size() - 1;
+        }
+
+        double worstFrametimeMs = sortedDurations[pIndex];
+        if (worstFrametimeMs > 0.001) {
+            stats.low01Fps = static_cast<float>(1000.0 / worstFrametimeMs);
+        } else {
+            stats.low01Fps = stats.currentFps;
+        }
+    } else {
+        stats.low01Fps = stats.currentFps;
+    }
+
+    return stats;
+}
+
 bool TvdPlayer::initV4l2(const char* devPath, int channel) {
     mMockMode = false;
 
@@ -929,6 +987,31 @@ void TvdPlayer::renderLoop(std::promise<bool> eglReady) {
         const auto& frame = mFrameBuffers[rIdx];
         renderFrame(frame.data(), mWidth, mHeight);
 
+        // Обновление метрик производительности и таймингов кадра (FPS / 0.1% Low / Avg)
+        auto now = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> lock(mFpsMutex);
+            if (mTotalRenderedFrames == 0) {
+                mStreamStartTime = now;
+            } else {
+                double dtMs = std::chrono::duration<double, std::milli>(now - mLastFrameTime).count();
+                if (dtMs > 0.0) {
+                    mFrameDurationsMs.push_back(dtMs);
+                    if (mFrameDurationsMs.size() > 500) {
+                        mFrameDurationsMs.erase(mFrameDurationsMs.begin());
+                    }
+                }
+            }
+            mLastFrameTime = now;
+            mTotalRenderedFrames++;
+            mFrameTimestamps.push_back(now);
+
+            auto cutoff = now - std::chrono::milliseconds(2000);
+            while (!mFrameTimestamps.empty() && mFrameTimestamps.front() < cutoff) {
+                mFrameTimestamps.erase(mFrameTimestamps.begin());
+            }
+        }
+
         // Помечаем кадр как обработанный (можно переиспользовать)
         mReadyIdx.store(-1, std::memory_order_release);
         mFrameConsumed.store(true, std::memory_order_release);
@@ -939,6 +1022,13 @@ void TvdPlayer::renderLoop(std::promise<bool> eglReady) {
 }
 
 bool TvdPlayer::startWorker() {
+    {
+        std::lock_guard<std::mutex> lock(mFpsMutex);
+        mTotalRenderedFrames = 0;
+        mFrameTimestamps.clear();
+        mFrameDurationsMs.clear();
+    }
+
     std::promise<bool> eglReady;
     std::future<bool> ready = eglReady.get_future();
 
@@ -964,6 +1054,11 @@ void TvdPlayer::stopWorker() {
     if (mRenderThread.joinable()) {
         mRenderThread.join();
     }
+
+    std::lock_guard<std::mutex> lock(mFpsMutex);
+    mTotalRenderedFrames = 0;
+    mFrameTimestamps.clear();
+    mFrameDurationsMs.clear();
 }
 
 // ---------------------------------------------------------------- публичный API

@@ -13,10 +13,13 @@ import kotlin.random.Random
  * Не создает значительной нагрузки на систему благодаря редким чтениям /proc/stat и sysfs.
  */
 class PerfMonitor(
-    private val onUpdate: (cpu0: Int, cpu1: Int, gpu: Int) -> Unit
+    private val onUpdate: (cpu0: Int, cpu1: Int, gpu: Int) -> Unit,
 ) {
     private var executor: ScheduledExecutorService? = null
     private val uiHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var isRunning = false
 
     private var prevCpu0Ticks: CpuTicks? = null
     private var prevCpu1Ticks: CpuTicks? = null
@@ -28,22 +31,33 @@ class PerfMonitor(
 
     fun start(intervalMs: Long = 1000L) {
         stop()
+        isRunning = true
         executor = Executors.newSingleThreadScheduledExecutor()
-        executor?.scheduleWithFixedDelay({
-            try {
-                sampleAndNotify()
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-        }, 0, intervalMs, TimeUnit.MILLISECONDS)
+        executor?.scheduleWithFixedDelay(
+            {
+                try {
+                    if (isRunning) {
+                        sampleAndNotify()
+                    }
+                } catch (e: Throwable) {
+                    e.printStackTrace()
+                }
+            },
+            0,
+            intervalMs,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     fun stop() {
+        isRunning = false
+        uiHandler.removeCallbacksAndMessages(null)
         executor?.shutdownNow()
         executor = null
     }
 
     private fun sampleAndNotify() {
+        if (!isRunning) return
         var cpu0Usage = 0
         var cpu1Usage = 0
 
@@ -76,10 +90,12 @@ class PerfMonitor(
             e.printStackTrace()
         }
 
+        if (!isRunning) return
         var gpuUsage = readGpuUsage()
 
         // В эмуляторе / mock-режиме или при отсутствии доступных узлов sysfs имитируем реалистичную нагрузку
-        if (TvdPlayer.isMockMode() || (activeGpuPath == null && gpuPathSearched && cpu0Usage == 0 && cpu1Usage == 0)) {
+        val isNoSysfsGpu = (activeGpuPath == null) && gpuPathSearched && (cpu0Usage == 0) && (cpu1Usage == 0)
+        if (TvdPlayer.isMockMode() || isNoSysfsGpu) {
             if (TvdPlayer.isMockMode()) {
                 if (cpu0Usage == 0) cpu0Usage = Random.nextInt(12, 28)
                 if (cpu1Usage == 0) cpu1Usage = Random.nextInt(8, 22)
@@ -92,8 +108,11 @@ class PerfMonitor(
         val fCpu1 = cpu1Usage
         val fGpu = gpuUsage
 
+        if (!isRunning) return
         uiHandler.post {
-            onUpdate(fCpu0, fCpu1, fGpu)
+            if (isRunning) {
+                onUpdate(fCpu0, fCpu1, fGpu)
+            }
         }
     }
 
@@ -152,7 +171,8 @@ class PerfMonitor(
             "/sys/devices/platform/mali.0/utilization",
             "/sys/devices/platform/mali/utilization",
             "/sys/devices/platform/sunxi-mali/utilization",
-            "/sys/class/devfreq/mali/load"
+            "/sys/class/devfreq/mali/load",
         )
     }
 }
+

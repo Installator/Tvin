@@ -5,7 +5,9 @@
 #include <EGL/eglext.h>
 #include <GLES2/gl2.h>
 #include <linux/videodev2.h>
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <condition_variable>
 #include <future>
@@ -35,6 +37,12 @@ struct TvdTelemetry {
     uint32_t rawStatus = 0;
 };
 
+struct TvdFpsStats {
+    float currentFps = 0.0f;
+    float avgFps = 0.0f;
+    float low01Fps = 0.0f;
+};
+
 class TvdPlayer {
 public:
     TvdPlayer();
@@ -42,6 +50,7 @@ public:
 
     int getSignalStatus(const char* devPath, int channel);
     bool getTelemetry(const char* devPath, int channel, TvdTelemetry* outTelem);
+    TvdFpsStats getFpsStats();
     bool start(ANativeWindow* window, const char* devPath, int channel, uint32_t pixelFormat = V4L2_PIX_FMT_NV12, bool uvSwap = true);
     void stop();
     bool isRunning() const { return mRunning.load(); }
@@ -116,6 +125,14 @@ private:
     void* mAviWriter = nullptr;
     std::vector<uint8_t> mRgbBuffer;
     void processAviRecording(const uint8_t* data, int width, int height);
+
+    // FPS Statistics tracking
+    mutable std::mutex mFpsMutex;
+    std::chrono::steady_clock::time_point mStreamStartTime;
+    std::chrono::steady_clock::time_point mLastFrameTime;
+    uint64_t mTotalRenderedFrames = 0;
+    std::vector<std::chrono::steady_clock::time_point> mFrameTimestamps;
+    std::vector<double> mFrameDurationsMs;
 
     mutable std::mutex mStateMutex;
 

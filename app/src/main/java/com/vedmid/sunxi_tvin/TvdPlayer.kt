@@ -11,16 +11,12 @@ object TvdPlayer {
     /**
      * Ошибка загрузки libsunxi_tvin.so (null = загружена).
      */
-    val loadError: Throwable?
-
-    init {
-        loadError = try {
-            System.loadLibrary("sunxi_tvin")
-            null
-        } catch (t: Throwable) {
-            Log.e("TvdPlayer", "System.loadLibrary(sunxi_tvin) failed", t)
-            t
-        }
+    val loadError: Throwable? = try {
+        System.loadLibrary("sunxi_tvin")
+        null
+    } catch (t: Throwable) {
+        Log.e("TvdPlayer", "System.loadLibrary(sunxi_tvin) failed", t)
+        t
     }
 
     private fun ensureLoaded() {
@@ -39,12 +35,13 @@ object TvdPlayer {
         devPath: String,
         channel: Int,
         pixelFormat: Int,
-        uvSwap: Boolean
+        uvSwap: Boolean,
     ): Boolean
 
     external fun nativeStop()
     external fun nativeGetSignalStatus(devPath: String, channel: Int): Int
     external fun nativeGetTelemetry(devPath: String, channel: Int): IntArray?
+    external fun nativeGetFpsStats(): FloatArray?
     external fun nativeSetChannel(channel: Int): Boolean
     external fun nativeSetPixelFormat(pixelFormat: Int): Boolean
     external fun nativeSetUvSwap(uvSwap: Boolean): Boolean
@@ -62,7 +59,7 @@ object TvdPlayer {
         devPath: String = "/dev/video1",
         channel: Int = 0,
         pixelFormat: Int = FMT_NV12,
-        uvSwap: Boolean = true
+        uvSwap: Boolean = true,
     ): Boolean {
         ensureLoaded()
         return nativeStart(surface, devPath, channel, pixelFormat, uvSwap)
@@ -143,7 +140,7 @@ object TvdPlayer {
     fun getTelemetry(devPath: String = "/dev/video1", channel: Int = 0): DecoderTelemetry? {
         if (loadError != null) return null
         val arr = nativeGetTelemetry(devPath, channel) ?: return null
-        if (arr.isEmpty() || arr[0] < 0) return null
+        if (arr.isEmpty() || (arr[0] < 0)) return null
         return DecoderTelemetry(
             hasSignal = arr[0] == 1,
             isPal = arr[1] == 1,
@@ -153,14 +150,31 @@ object TvdPlayer {
             syncMode = arr[5],
             uvSwap = arr[6] == 1,
             underruns = arr[7],
-            rawStatus = arr[8]
+            rawStatus = arr[8],
         )
     }
+
+    fun getFpsStats(): FpsStats {
+        if (loadError != null) return FpsStats()
+        val arr = nativeGetFpsStats() ?: return FpsStats()
+        if (arr.size < 3) return FpsStats()
+        return FpsStats(
+            currentFps = arr[0],
+            avgFps = arr[1],
+            low01Fps = arr[2],
+        )
+    }
+
+    data class FpsStats(
+        val currentFps: Float = 0.0f,
+        val avgFps: Float = 0.0f,
+        val low01Fps: Float = 0.0f,
+    )
 
     data class SignalInfo(
         val hasSignal: Boolean,
         val formatName: String,
-        val isPal: Boolean
+        val isPal: Boolean,
     )
 
     data class DecoderTelemetry(
@@ -172,7 +186,7 @@ object TvdPlayer {
         val syncMode: Int,
         val uvSwap: Boolean,
         val underruns: Int,
-        val rawStatus: Int
+        val rawStatus: Int,
     ) {
         val combFilterName: String
             get() = when (combFilter) {
@@ -181,7 +195,9 @@ object TvdPlayer {
                 else -> "3D COMB"
             }
 
+        @Suppress("unused")
         val syncModeName: String
             get() = if (syncMode == SYNC_FAST_VCR) "FAST VCR" else "NORMAL"
     }
 }
+
